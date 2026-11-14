@@ -75,6 +75,8 @@ class _NightScreenState extends State<NightScreen> {
   List<NightSegment> _segments = const [];
   bool _loading = true;
   bool _saving = false;
+  bool _draggingStart = false;
+  bool _draggingEnd = false;
   String? _savedMessage;
 
   static const _minSelection = Duration(minutes: 30);
@@ -148,6 +150,20 @@ class _NightScreenState extends State<NightScreen> {
     });
   }
 
+  /// Midpoints of screen-on gaps that fall inside the selected sleep band,
+  /// clipped to the selection, used to mark awakenings on the timeline.
+  List<DateTime> get _awakeningMarks {
+    final marks = <DateTime>[];
+    for (final block in _screenOnBlocks) {
+      final overlapStart = block.startUtc.isAfter(_start) ? block.startUtc : _start;
+      final overlapEnd = block.endUtc.isBefore(_end) ? block.endUtc : _end;
+      if (overlapStart.isBefore(overlapEnd)) {
+        marks.add(overlapStart.add(overlapEnd.difference(overlapStart) ~/ 2));
+      }
+    }
+    return marks;
+  }
+
   List<NightSegment> get _screenOnBlocks {
     final sorted = [..._segments]..sort((a, b) => a.startUtc.compareTo(b.startUtc));
     final blocks = <NightSegment>[];
@@ -205,6 +221,12 @@ class _NightScreenState extends State<NightScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final cardBorder = Theme.of(context).brightness == Brightness.dark
+        ? AppColorsDark.cardBorder
+        : AppColorsLight.cardBorder;
+    final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6);
+    final unchanged = _start == _originalStart && _end == _originalEnd;
+
     return Scaffold(
       appBar: AppBar(title: Text(_nightHeaderLabel(widget.night.startUtc))),
       body: SafeArea(
@@ -220,43 +242,94 @@ class _NightScreenState extends State<NightScreen> {
                       style: Theme.of(context).textTheme.titleLarge,
                       textAlign: TextAlign.center,
                     ),
-                    const SizedBox(height: AppSpacing.xl),
-                    _Timeline(
-                      rangeStart: _rangeStart,
-                      rangeEnd: _rangeEnd,
-                      start: _start,
-                      end: _end,
-                      screenOnBlocks: _screenOnBlocks,
-                      fractionOf: _fractionOf,
-                      onDragStart: _dragStart,
-                      onDragEnd: _dragEnd,
-                      onTapScreenOnBlock: _markNotAsleep,
+                    const SizedBox(height: AppSpacing.sm),
+                    Text(
+                      '${_formatHoursMinutes(_end.difference(_start))} · ${_awakeningsLabel(widget.night.awakenings)}',
+                      style: Theme.of(context).textTheme.bodyLarge?.copyWith(color: muted),
+                      textAlign: TextAlign.center,
                     ),
                     const SizedBox(height: AppSpacing.xl),
-                    OutlinedButton.icon(
-                      onPressed: _saving ? null : () => _markNotAsleep(NightSegment(startUtc: _start, endUtc: _end)),
-                      icon: const Icon(Icons.bedtime_outlined),
-                      label: const Text('לא ישנתי אז'),
-                    ),
-                    const SizedBox(height: AppSpacing.lg),
-                    FilledButton(
-                      onPressed: _saving ? null : _save,
-                      child: _saving
-                          ? const SizedBox(
-                              height: 18,
-                              width: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Text('שמירת תיקון'),
-                    ),
-                    if (_savedMessage != null) ...[
-                      const SizedBox(height: AppSpacing.md),
-                      Text(
-                        _savedMessage!,
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.bodyMedium,
+                    Container(
+                      padding: const EdgeInsets.all(AppSpacing.lg),
+                      decoration: BoxDecoration(
+                        border: Border.all(color: cardBorder, width: 1),
+                        borderRadius: BorderRadius.circular(AppRadii.card),
                       ),
-                    ],
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _Timeline(
+                            rangeStart: _rangeStart,
+                            rangeEnd: _rangeEnd,
+                            start: _start,
+                            end: _end,
+                            screenOnBlocks: _screenOnBlocks,
+                            awakeningMarks: _awakeningMarks,
+                            draggingStart: _draggingStart,
+                            draggingEnd: _draggingEnd,
+                            fractionOf: _fractionOf,
+                            onDragStart: _dragStart,
+                            onDragEnd: _dragEnd,
+                            onDragStartBegin: () => setState(() => _draggingStart = true),
+                            onDragStartEnd: () => setState(() => _draggingStart = false),
+                            onDragEndBegin: () => setState(() => _draggingEnd = true),
+                            onDragEndEnd: () => setState(() => _draggingEnd = false),
+                            onTapScreenOnBlock: _markNotAsleep,
+                          ),
+                          const SizedBox(height: AppSpacing.sm),
+                          _HourTicks(
+                            rangeStart: _rangeStart,
+                            rangeEnd: _rangeEnd,
+                            fractionOf: _fractionOf,
+                          ),
+                          const SizedBox(height: AppSpacing.lg),
+                          const _Legend(),
+                          const SizedBox(height: AppSpacing.lg),
+                          Divider(color: cardBorder, height: 1),
+                          const SizedBox(height: AppSpacing.lg),
+                          OutlinedButton(
+                            onPressed:
+                                _saving ? null : () => _markNotAsleep(NightSegment(startUtc: _start, endUtc: _end)),
+                            child: const Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(Icons.bedtime_outlined, size: 18),
+                                SizedBox(width: AppSpacing.sm),
+                                Text('לא ישנתי אז'),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(height: AppSpacing.md),
+                          FilledButton(
+                            onPressed: (_saving || unchanged) ? null : _save,
+                            child: _saving
+                                ? const SizedBox(
+                                    height: 18,
+                                    width: 18,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  )
+                                : const Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(Icons.check_circle_outline, size: 18),
+                                      SizedBox(width: AppSpacing.sm),
+                                      Text('שמירת תיקון'),
+                                    ],
+                                  ),
+                          ),
+                          if (_savedMessage != null) ...[
+                            const SizedBox(height: AppSpacing.md),
+                            Text(
+                              _savedMessage!,
+                              textAlign: TextAlign.center,
+                              style: Theme.of(context).textTheme.bodyMedium,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -270,6 +343,30 @@ String _twoDigits(int value) => value.toString().padLeft(2, '0');
 String _formatTime(DateTime utc) {
   final local = utc.toLocal();
   return '${_twoDigits(local.hour)}:${_twoDigits(local.minute)}';
+}
+
+String _formatHoursMinutes(Duration duration) {
+  final hours = duration.inHours;
+  final minutes = duration.inMinutes.remainder(60);
+  return '$hours:${_twoDigits(minutes)}';
+}
+
+String _awakeningsLabel(int count) {
+  return count == 1 ? 'התעוררות אחת' : '$count התעוררויות';
+}
+
+/// Even-hour marks (device local time, 2 hour steps) spanning [rangeStart, rangeEnd].
+List<DateTime> _hourTicks(DateTime rangeStart, DateTime rangeEnd) {
+  final localStart = rangeStart.toLocal();
+  final localEnd = rangeEnd.toLocal();
+  var tick = DateTime(localStart.year, localStart.month, localStart.day, localStart.hour - localStart.hour % 2);
+  if (tick.isBefore(localStart)) tick = tick.add(const Duration(hours: 2));
+  final ticks = <DateTime>[];
+  while (!tick.isAfter(localEnd)) {
+    ticks.add(tick);
+    tick = tick.add(const Duration(hours: 2));
+  }
+  return ticks;
 }
 
 /// Hebrew weekday names, indexed by [DateTime.weekday] (1 = Monday .. 7 = Sunday).
@@ -295,9 +392,16 @@ class _Timeline extends StatelessWidget {
     required this.start,
     required this.end,
     required this.screenOnBlocks,
+    required this.awakeningMarks,
+    required this.draggingStart,
+    required this.draggingEnd,
     required this.fractionOf,
     required this.onDragStart,
     required this.onDragEnd,
+    required this.onDragStartBegin,
+    required this.onDragStartEnd,
+    required this.onDragEndBegin,
+    required this.onDragEndEnd,
     required this.onTapScreenOnBlock,
   });
 
@@ -306,13 +410,21 @@ class _Timeline extends StatelessWidget {
   final DateTime start;
   final DateTime end;
   final List<NightSegment> screenOnBlocks;
+  final List<DateTime> awakeningMarks;
+  final bool draggingStart;
+  final bool draggingEnd;
   final double Function(DateTime) fractionOf;
   final void Function(double deltaFraction) onDragStart;
   final void Function(double deltaFraction) onDragEnd;
+  final VoidCallback onDragStartBegin;
+  final VoidCallback onDragStartEnd;
+  final VoidCallback onDragEndBegin;
+  final VoidCallback onDragEndEnd;
   final void Function(NightSegment block) onTapScreenOnBlock;
 
   static const _trackHeight = 56.0;
   static const _handleWidth = 20.0;
+  static const _labelHeight = 20.0;
 
   @override
   Widget build(BuildContext context) {
@@ -323,11 +435,11 @@ class _Timeline extends StatelessWidget {
         final endX = fractionOf(end) * width;
 
         return SizedBox(
-          height: _trackHeight + AppSpacing.xl,
+          height: _trackHeight + AppSpacing.xl + _labelHeight,
           child: Stack(
             children: [
               Positioned(
-                top: AppSpacing.md,
+                top: AppSpacing.md + _labelHeight,
                 left: 0,
                 right: 0,
                 height: _trackHeight,
@@ -336,6 +448,7 @@ class _Timeline extends StatelessWidget {
                     screenOnFractions: screenOnBlocks
                         .map((b) => (fractionOf(b.startUtc), fractionOf(b.endUtc)))
                         .toList(),
+                    awakeningFractions: awakeningMarks.map(fractionOf).toList(),
                     selectionStartFraction: fractionOf(start),
                     selectionEndFraction: fractionOf(end),
                   ),
@@ -343,7 +456,7 @@ class _Timeline extends StatelessWidget {
               ),
               for (final block in screenOnBlocks)
                 Positioned(
-                  top: AppSpacing.md,
+                  top: AppSpacing.md + _labelHeight,
                   height: _trackHeight,
                   left: fractionOf(block.startUtc) * width,
                   width: math.max(1.0, (fractionOf(block.endUtc) - fractionOf(block.startUtc)) * width),
@@ -352,18 +465,36 @@ class _Timeline extends StatelessWidget {
                     onTap: () => onTapScreenOnBlock(block),
                   ),
                 ),
+              if (draggingStart)
+                Positioned(
+                  top: 0,
+                  left: (startX - 28).clamp(0.0, width - 56),
+                  width: 56,
+                  child: _HandleLabel(text: _formatTime(start)),
+                ),
+              if (draggingEnd)
+                Positioned(
+                  top: 0,
+                  left: (endX - 28).clamp(0.0, width - 56),
+                  width: 56,
+                  child: _HandleLabel(text: _formatTime(end)),
+                ),
               Positioned(
-                top: 0,
+                top: _labelHeight,
                 left: (startX - _handleWidth / 2).clamp(0.0, width - _handleWidth),
                 child: _Handle(
+                  onDragStart: onDragStartBegin,
                   onDrag: (dx) => onDragStart(dx / width),
+                  onDragEnd: onDragStartEnd,
                 ),
               ),
               Positioned(
-                top: 0,
+                top: _labelHeight,
                 left: (endX - _handleWidth / 2).clamp(0.0, width - _handleWidth),
                 child: _Handle(
+                  onDragStart: onDragEndBegin,
                   onDrag: (dx) => onDragEnd(dx / width),
+                  onDragEnd: onDragEndEnd,
                 ),
               ),
             ],
@@ -374,10 +505,27 @@ class _Timeline extends StatelessWidget {
   }
 }
 
+class _HandleLabel extends StatelessWidget {
+  const _HandleLabel({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Text(
+      text,
+      textAlign: TextAlign.center,
+      style: Theme.of(context).textTheme.labelMedium,
+    );
+  }
+}
+
 class _Handle extends StatelessWidget {
-  const _Handle({required this.onDrag});
+  const _Handle({required this.onDrag, required this.onDragStart, required this.onDragEnd});
 
   final void Function(double dx) onDrag;
+  final VoidCallback onDragStart;
+  final VoidCallback onDragEnd;
 
   @override
   Widget build(BuildContext context) {
@@ -386,7 +534,9 @@ class _Handle extends StatelessWidget {
         : AppColorsLight.terracotta;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
+      onHorizontalDragStart: (_) => onDragStart(),
       onHorizontalDragUpdate: (details) => onDrag(details.delta.dx),
+      onHorizontalDragEnd: (_) => onDragEnd(),
       child: Container(
         width: 20,
         height: 56 + AppSpacing.xl,
@@ -404,14 +554,96 @@ class _Handle extends StatelessWidget {
   }
 }
 
+class _HourTicks extends StatelessWidget {
+  const _HourTicks({required this.rangeStart, required this.rangeEnd, required this.fractionOf});
+
+  final DateTime rangeStart;
+  final DateTime rangeEnd;
+  final double Function(DateTime) fractionOf;
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.5);
+    final ticks = _hourTicks(rangeStart, rangeEnd);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        return SizedBox(
+          height: 16,
+          child: Stack(
+            children: [
+              for (final tick in ticks)
+                Positioned(
+                  top: 0,
+                  left: (fractionOf(tick) * width - 16).clamp(0.0, math.max(0.0, width - 32)),
+                  width: 32,
+                  child: Text(
+                    _twoDigits(tick.hour),
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(color: muted),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _Legend extends StatelessWidget {
+  const _Legend();
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final pine = isDark ? AppColorsDark.pine : AppColorsLight.pine;
+    final terracotta = isDark ? AppColorsDark.terracotta : AppColorsLight.terracotta;
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        _LegendItem(color: pine, label: 'שינה'),
+        const SizedBox(width: AppSpacing.lg),
+        _LegendItem(color: terracotta, label: 'המסך היה בשימוש'),
+      ],
+    );
+  }
+}
+
+class _LegendItem extends StatelessWidget {
+  const _LegendItem({required this.color, required this.label});
+
+  final Color color;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.7);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 10,
+          height: 10,
+          decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(2)),
+        ),
+        const SizedBox(width: AppSpacing.sm),
+        Text(label, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: muted)),
+      ],
+    );
+  }
+}
+
 class _TimelinePainter extends CustomPainter {
   _TimelinePainter({
     required this.screenOnFractions,
+    required this.awakeningFractions,
     required this.selectionStartFraction,
     required this.selectionEndFraction,
   });
 
   final List<(double, double)> screenOnFractions;
+  final List<double> awakeningFractions;
   final double selectionStartFraction;
   final double selectionEndFraction;
 
@@ -442,11 +674,23 @@ class _TimelinePainter extends CustomPainter {
       );
       canvas.drawRRect(RRect.fromRectAndRadius(rect, const Radius.circular(4)), screenOnPaint);
     }
+
+    final awakeningPaint = Paint()..color = AppColorsLight.terracotta;
+    for (final fraction in awakeningFractions) {
+      final tickRect = Rect.fromLTWH(
+        fraction * size.width - 1.5,
+        size.height * 0.2,
+        3.0,
+        size.height * 0.6,
+      );
+      canvas.drawRRect(RRect.fromRectAndRadius(tickRect, const Radius.circular(1.5)), awakeningPaint);
+    }
   }
 
   @override
   bool shouldRepaint(covariant _TimelinePainter oldDelegate) {
     return oldDelegate.screenOnFractions != screenOnFractions ||
+        oldDelegate.awakeningFractions != awakeningFractions ||
         oldDelegate.selectionStartFraction != selectionStartFraction ||
         oldDelegate.selectionEndFraction != selectionEndFraction;
   }
