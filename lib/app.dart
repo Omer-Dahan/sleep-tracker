@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'core/usage_source.dart';
+import 'data/demo_seed.dart';
 import 'data/night_repository.dart';
 import 'ui/screens/charts_screen.dart';
 import 'ui/screens/permission_screen.dart';
@@ -13,7 +14,7 @@ import 'ui/theme/app_theme.dart';
 class SheketApp extends StatelessWidget {
   SheketApp({super.key, UsageSource? usageSource, NightRepository? nightRepository})
       : usageSource = usageSource ?? PlatformUsageSource(),
-        nightRepository = nightRepository ?? SqfliteNightRepository();
+        nightRepository = nightRepository ?? (kSeedDemo ? InMemoryNightRepository() : SqfliteNightRepository());
 
   final UsageSource usageSource;
   final NightRepository nightRepository;
@@ -58,15 +59,28 @@ class _NavShell extends StatefulWidget {
 
 class _NavShellState extends State<_NavShell> {
   int _index = 0;
+  bool _ready = false;
 
   @override
   void initState() {
     super.initState();
-    widget.nightRepository.syncFromUsageSource(widget.usageSource);
+    _prepare();
+  }
+
+  Future<void> _prepare() async {
+    if (kSeedDemo) {
+      await seedDemoData(widget.nightRepository);
+    } else {
+      await widget.nightRepository.syncFromUsageSource(widget.usageSource);
+    }
+    if (mounted) setState(() => _ready = true);
   }
 
   @override
   Widget build(BuildContext context) {
+    if (!_ready) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
     final screens = [
       TodayScreen(repository: widget.nightRepository),
       ChartsScreen(repository: widget.nightRepository),

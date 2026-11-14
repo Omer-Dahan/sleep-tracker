@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../data/demo_seed.dart';
 import '../../data/night_repository.dart';
 import '../strings.dart';
 import '../theme/tokens.dart';
@@ -40,7 +41,20 @@ class _TodayScreenState extends State<TodayScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text(AppStrings.todayTitle)),
+      appBar: AppBar(
+        title: const Text(AppStrings.todayTitle),
+        actions: kSeedDemo
+            ? [
+                const Padding(
+                  padding: EdgeInsets.only(left: AppSpacing.lg),
+                  child: Chip(
+                    label: Text('נתוני הדגמה'),
+                    visualDensity: VisualDensity.compact,
+                  ),
+                ),
+              ]
+            : null,
+      ),
       body: SafeArea(
         child: _loading
             ? const Center(child: CircularProgressIndicator())
