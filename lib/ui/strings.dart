@@ -36,7 +36,7 @@ class AppStrings {
   static const settingsEveningTimeLabel = 'מתוזמנת ל-';
   static const settingsMorningTimeLabel = '20 דקות אחרי היקיצה';
   static const settingsDataSection = 'נתונים';
-  static const settingsExportCsv = 'ייצוא נתוני שינה (CSV)';
+  static const settingsExportCsv = 'ייצוא נתוני שינה לקובץ CSV';
   static const settingsExportShareText = 'נתוני שינה מהאפליקציה שקט';
   static const settingsExportEmpty = 'אין עדיין לילות לייצוא';
   static const settingsExportFailed = 'הייצוא נכשל, נסו שוב';
@@ -48,8 +48,8 @@ class AppStrings {
 
   static const permissionTitle = 'גישה לנתוני שימוש';
   static const permissionBody =
-      'כדי לזהות שעות שינה ויקיצה, האפליקציה צריכה הרשאת "גישה לנתוני שימוש" '
-      '(Usage Access). ההרשאה ניתנת במסך ההגדרות של המערכת, ואינה חושפת '
+      'כדי לזהות שעות שינה ויקיצה, האפליקציה צריכה הרשאת "גישה לנתוני שימוש". '
+      'ההרשאה ניתנת במסך ההגדרות של המערכת, ואינה חושפת '
       'תוכן גלוי - רק האם המסך נעול או פתוח ובאיזה זמן.';
   static const permissionOpenSettings = 'פתיחת הגדרות המערכת';
 }

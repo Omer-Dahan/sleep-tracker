@@ -1,8 +1,25 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'tokens.dart';
 
 class AppTheme {
+  /// Transparent, edge-to-edge system bars with icon brightness matched to
+  /// [brightness] so they blend into the paper/ink backgrounds on every
+  /// screen, including ones without an AppBar.
+  static SystemUiOverlayStyle systemOverlayStyle(Brightness brightness) {
+    final isLight = brightness == Brightness.light;
+    return SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: isLight ? Brightness.dark : Brightness.light,
+      statusBarBrightness: isLight ? Brightness.light : Brightness.dark,
+      systemNavigationBarColor: Colors.transparent,
+      systemNavigationBarIconBrightness: isLight ? Brightness.dark : Brightness.light,
+      systemNavigationBarDividerColor: Colors.transparent,
+      systemNavigationBarContrastEnforced: false,
+    );
+  }
+
   static ThemeData light() {
     final colorScheme = ColorScheme.light(
       primary: AppColorsLight.terracotta,
@@ -11,7 +28,7 @@ class AppTheme {
       surface: AppColorsLight.paper,
       onSurface: AppColorsLight.ink,
     );
-    return _base(colorScheme, AppColorsLight.paper, AppColorsLight.ink, AppColorsLight.cardBorder);
+    return _base(colorScheme, AppColorsLight.paper, AppColorsLight.ink, AppColorsLight.cardBorder, Brightness.light);
   }
 
   static ThemeData dark() {
@@ -22,10 +39,10 @@ class AppTheme {
       surface: AppColorsDark.surface,
       onSurface: AppColorsDark.ink,
     );
-    return _base(colorScheme, AppColorsDark.background, AppColorsDark.ink, AppColorsDark.cardBorder);
+    return _base(colorScheme, AppColorsDark.background, AppColorsDark.ink, AppColorsDark.cardBorder, Brightness.dark);
   }
 
-  static ThemeData _base(ColorScheme colorScheme, Color scaffoldBg, Color ink, Color cardBorder) {
+  static ThemeData _base(ColorScheme colorScheme, Color scaffoldBg, Color ink, Color cardBorder, Brightness brightness) {
     final textTheme = TextTheme(
       displayLarge: TextStyle(fontFamily: AppFonts.heading, fontWeight: FontWeight.w700, color: ink),
       displayMedium: TextStyle(fontFamily: AppFonts.heading, fontWeight: FontWeight.w700, color: ink),
@@ -57,6 +74,7 @@ class AppTheme {
         foregroundColor: ink,
         elevation: 0,
         titleTextStyle: TextStyle(fontFamily: AppFonts.heading, fontWeight: FontWeight.w700, fontSize: 22, color: ink),
+        systemOverlayStyle: systemOverlayStyle(brightness),
       ),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: colorScheme.surface,
