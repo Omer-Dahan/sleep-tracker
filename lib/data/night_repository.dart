@@ -25,12 +25,12 @@ class Night {
 
   Duration get duration => endUtc.difference(startUtc);
 
-  Night copyWith({int? id}) => Night(
+  Night copyWith({int? id, bool? corrected}) => Night(
         id: id ?? this.id,
         startUtc: startUtc,
         endUtc: endUtc,
         awakenings: awakenings,
-        corrected: corrected,
+        corrected: corrected ?? this.corrected,
         createdAt: createdAt,
       );
 
@@ -75,7 +75,11 @@ abstract class NightRepository {
     required DateTime end,
     required int awakenings,
     List<NightSegment> segments = const [],
+    bool corrected = false,
   });
+
+  /// The screen-off [NightSegment]s recorded for the night with [nightId].
+  Future<List<NightSegment>> segmentsForNight(int nightId);
 
   /// Reads [lookbackDays] of usage events day by day, runs [findSleepWindow]
   /// on each day, and upserts whatever nights are found.
@@ -170,11 +174,29 @@ class SqfliteNightRepository extends NightRepository {
   }
 
   @override
+  Future<List<NightSegment>> segmentsForNight(int nightId) async {
+    final db = await _open();
+    final rows = await db.query(
+      'segments',
+      where: 'night_id = ?',
+      whereArgs: [nightId],
+      orderBy: 'start_utc ASC',
+    );
+    return rows
+        .map((row) => NightSegment(
+              startUtc: DateTime.fromMillisecondsSinceEpoch(row['start_utc']! as int, isUtc: true),
+              endUtc: DateTime.fromMillisecondsSinceEpoch(row['end_utc']! as int, isUtc: true),
+            ))
+        .toList();
+  }
+
+  @override
   Future<Night> upsertNight({
     required DateTime start,
     required DateTime end,
     required int awakenings,
     List<NightSegment> segments = const [],
+    bool corrected = false,
   }) async {
     final db = await _open();
     final localDate = DateTime(start.year, start.month, start.day);
@@ -185,6 +207,7 @@ class SqfliteNightRepository extends NightRepository {
       startUtc: start,
       endUtc: end,
       awakenings: awakenings,
+      corrected: corrected,
       createdAt: DateTime.now(),
     );
 
@@ -222,7 +245,13 @@ class SqfliteNightRepository extends NightRepository {
 /// database.
 class InMemoryNightRepository extends NightRepository {
   final List<Night> _nights = [];
+  final Map<int, List<NightSegment>> _segmentsByNightId = {};
   int _nextId = 1;
+
+  @override
+  Future<List<NightSegment>> segmentsForNight(int nightId) async {
+    return _segmentsByNightId[nightId] ?? const [];
+  }
 
   @override
   Future<Night?> latestNight() async {
@@ -243,6 +272,7 @@ class InMemoryNightRepository extends NightRepository {
     required DateTime end,
     required int awakenings,
     List<NightSegment> segments = const [],
+    bool corrected = false,
   }) async {
     final localDate = DateTime(start.year, start.month, start.day);
     final index = _nights.indexWhere((n) {
@@ -255,6 +285,7 @@ class InMemoryNightRepository extends NightRepository {
       startUtc: start,
       endUtc: end,
       awakenings: awakenings,
+      corrected: corrected,
       createdAt: DateTime.now(),
     );
 
@@ -263,6 +294,7 @@ class InMemoryNightRepository extends NightRepository {
     } else {
       _nights.add(night);
     }
+    _segmentsByNightId[night.id!] = segments;
     return night;
   }
 }
