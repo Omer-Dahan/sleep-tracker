@@ -1,0 +1,197 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:sheket/core/reminder_planner.dart';
+import 'package:sheket/data/night_repository.dart';
+
+const _channel = MethodChannel('dexterous.com/flutter/local_notifications');
+
+List<MethodCall> _mockNotificationChannel({bool? notificationsGranted, bool? exactAlarmsGranted}) {
+  final calls = <MethodCall>[];
+  TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+    _channel,
+    (call) async {
+      calls.add(call);
+      switch (call.method) {
+        case 'requestNotificationsPermission':
+          return notificationsGranted ?? true;
+        case 'requestExactAlarmsPermission':
+          return exactAlarmsGranted ?? true;
+        default:
+          return null;
+      }
+    },
+  );
+  return calls;
+}
+
+Future<InMemoryNightRepository> _repositoryWithNights(List<DateTime> bedtimes) async {
+  final repository = InMemoryNightRepository();
+  for (final bedtime in bedtimes) {
+    await repository.upsertNight(
+      start: bedtime,
+      end: bedtime.add(const Duration(hours: 7)),
+      awakenings: 0,
+    );
+  }
+  return repository;
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  debugDefaultTargetPlatformOverride = TargetPlatform.android;
+  AndroidFlutterLocalNotificationsPlugin.registerWith();
+
+  tearDownAll(() {
+    debugDefaultTargetPlatformOverride = null;
+  });
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  Future<ReminderPlanner> makePlanner(NightRepository repository) async {
+    final prefs = await SharedPreferences.getInstance();
+    return ReminderPlanner(
+      nightRepository: repository,
+      notifications: FlutterLocalNotificationsPlugin(),
+      prefs: prefs,
+    );
+  }
+
+  group('learnedBedtime', () {
+    test('falls back when fewer than 3 nights are on record', () async {
+      _mockNotificationChannel();
+      final today = DateTime.now();
+      final repository = await _repositoryWithNights([
+        DateTime(today.year, today.month, today.day, 23, 0),
+      ]);
+      final planner = await makePlanner(repository);
+
+      expect(await planner.learnedBedtime(), ReminderPlanner.fallbackBedtime);
+    });
+
+    test('averages the bedtime of recent nights once there are enough', () async {
+      _mockNotificationChannel();
+      final today = DateTime.now();
+      final repository = await _repositoryWithNights([
+        DateTime(today.year, today.month, today.day - 2, 23, 0),
+        DateTime(today.year, today.month, today.day - 1, 23, 10),
+        DateTime(today.year, today.month, today.day, 23, 20),
+      ]);
+      final planner = await makePlanner(repository);
+
+      expect(await planner.learnedBedtime(), const Duration(hours: 23, minutes: 10));
+    });
+  });
+
+  group('toggles', () {
+    test('evening and morning reminders default to enabled', () async {
+      _mockNotificationChannel();
+      final planner = await makePlanner(InMemoryNightRepository());
+
+      expect(planner.eveningEnabled, isTrue);
+      expect(planner.morningEnabled, isTrue);
+    });
+
+    test('disabling the evening reminder cancels it instead of scheduling', () async {
+      final calls = _mockNotificationChannel();
+      final planner = await makePlanner(InMemoryNightRepository());
+
+      await planner.setEveningEnabled(false);
+
+      expect(planner.eveningEnabled, isFalse);
+      expect(calls.any((c) => c.method == 'zonedSchedule'), isFalse);
+      expect(calls.where((c) => c.method == 'cancel').length, greaterThanOrEqualTo(1));
+    });
+  });
+
+  group('scheduleEvening', () {
+    test('schedules at the learned bedtime minus the lead time', () async {
+      final calls = _mockNotificationChannel();
+      final today = DateTime.now();
+      final repository = await _repositoryWithNights([
+        DateTime(today.year, today.month, today.day - 2, 23, 0),
+        DateTime(today.year, today.month, today.day - 1, 23, 0),
+        DateTime(today.year, today.month, today.day, 23, 0),
+      ]);
+      final planner = await makePlanner(repository);
+
+      await planner.scheduleEvening();
+
+      final scheduleCall = calls.singleWhere((c) => c.method == 'zonedSchedule');
+      final scheduledLocal = DateTime.parse(
+        (scheduleCall.arguments as Map)['scheduledDateTimeISO8601'] as String,
+      ).toLocal();
+      expect(scheduledLocal.hour, 22);
+      expect(scheduledLocal.minute, 30);
+    });
+
+    test('falls back to the default bedtime minus the lead time with no history', () async {
+      final calls = _mockNotificationChannel();
+      final planner = await makePlanner(InMemoryNightRepository());
+
+      await planner.scheduleEvening();
+
+      final scheduleCall = calls.singleWhere((c) => c.method == 'zonedSchedule');
+      final scheduledLocal = DateTime.parse(
+        (scheduleCall.arguments as Map)['scheduledDateTimeISO8601'] as String,
+      ).toLocal();
+      expect(scheduledLocal.hour, 22);
+      expect(scheduledLocal.minute, 15);
+    });
+  });
+
+  group('onFirstUnlock', () {
+    test('schedules the morning summary with the latest night duration', () async {
+      final calls = _mockNotificationChannel();
+      final repository = InMemoryNightRepository();
+      final start = DateTime.now().subtract(const Duration(hours: 8));
+      await repository.upsertNight(
+        start: start,
+        end: start.add(const Duration(hours: 7, minutes: 30)),
+        awakenings: 0,
+      );
+      final planner = await makePlanner(repository);
+
+      await planner.onFirstUnlock(DateTime.now());
+
+      final scheduleCall = calls.singleWhere((c) => c.method == 'zonedSchedule');
+      final body = (scheduleCall.arguments as Map)['body'] as String;
+      expect(body, contains('7'));
+    });
+
+    test('does not schedule twice for the same calendar day', () async {
+      final calls = _mockNotificationChannel();
+      final repository = InMemoryNightRepository();
+      final start = DateTime.now().subtract(const Duration(hours: 8));
+      await repository.upsertNight(
+        start: start,
+        end: start.add(const Duration(hours: 7)),
+        awakenings: 0,
+      );
+      final planner = await makePlanner(repository);
+
+      final now = DateTime.now();
+      await planner.onFirstUnlock(now);
+      await planner.onFirstUnlock(now.add(const Duration(minutes: 5)));
+
+      expect(calls.where((c) => c.method == 'zonedSchedule').length, 1);
+    });
+  });
+
+  group('requestPermissions', () {
+    test('requests notification and exact alarm permissions', () async {
+      final calls = _mockNotificationChannel();
+      final planner = await makePlanner(InMemoryNightRepository());
+
+      await planner.requestPermissions();
+
+      expect(calls.any((c) => c.method == 'requestNotificationsPermission'), isTrue);
+      expect(calls.any((c) => c.method == 'requestExactAlarmsPermission'), isTrue);
+    });
+  });
+}

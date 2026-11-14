@@ -1,0 +1,211 @@
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:timezone/timezone.dart' as tz;
+
+import '../data/night_repository.dart';
+
+/// Hebrew copy for the evening and morning sleep reminders.
+class ReminderCopy {
+  static const eveningTitle = 'כבר כמעט זמן לישון';
+  static const eveningBody = 'עוד חצי שעה השעה שבה את/ה הולכ/ת לישון בדרך כלל. כבה את המסך ותן לעצמך להירדם.';
+  static const morningTitle = 'בוקר טוב';
+
+  static String morningBody(Duration sleepDuration) {
+    final hours = sleepDuration.inHours;
+    final minutes = sleepDuration.inMinutes.remainder(60);
+    return 'ישנת הלילה $hours שעות ו-$minutes דקות.';
+  }
+}
+
+/// Plans and schedules the evening bedtime reminder and the morning sleep
+/// summary, learning the evening reminder's time from recent nights.
+///
+/// The evening reminder fires at the learned average bedtime (over the last
+/// [lookbackDays] nights, once at least [minNightsForLearning] are on
+/// record) minus [eveningLeadTime], falling back to [fallbackBedtime] minus
+/// [eveningLeadTime] otherwise. The morning summary fires [morningDelay]
+/// after the day's first unlock and reports the previous night's duration.
+class ReminderPlanner {
+  ReminderPlanner({
+    required NightRepository nightRepository,
+    required FlutterLocalNotificationsPlugin notifications,
+    required SharedPreferences prefs,
+  })  : _nightRepository = nightRepository, // ignore: prefer_initializing_formals
+        _notifications = notifications, // ignore: prefer_initializing_formals
+        _prefs = prefs; // ignore: prefer_initializing_formals
+
+  final NightRepository _nightRepository;
+  final FlutterLocalNotificationsPlugin _notifications;
+  final SharedPreferences _prefs;
+
+  static const eveningNotificationId = 1001;
+  static const morningNotificationId = 1002;
+  static const snoozeNotificationId = 1003;
+
+  static const _eveningEnabledKey = 'reminder_evening_enabled';
+  static const _morningEnabledKey = 'reminder_morning_enabled';
+  static const _lastMorningDateKey = 'reminder_last_morning_date';
+
+  static const fallbackBedtime = Duration(hours: 22, minutes: 45);
+  static const eveningLeadTime = Duration(minutes: 30);
+  static const snoozeDuration = Duration(minutes: 10);
+  static const morningDelay = Duration(minutes: 20);
+  static const lookbackDays = 14;
+  static const minNightsForLearning = 3;
+
+  static const _eveningChannel = AndroidNotificationDetails(
+    'evening_reminder',
+    'תזכורת שינה',
+    importance: Importance.high,
+    priority: Priority.high,
+  );
+
+  static const _morningChannel = AndroidNotificationDetails(
+    'morning_summary',
+    'סיכום שינה',
+    importance: Importance.defaultImportance,
+    priority: Priority.defaultPriority,
+  );
+
+  bool get eveningEnabled => _prefs.getBool(_eveningEnabledKey) ?? true;
+
+  bool get morningEnabled => _prefs.getBool(_morningEnabledKey) ?? true;
+
+  /// Toggle backing settings expose to the user.
+  Future<void> setEveningEnabled(bool value) async {
+    await _prefs.setBool(_eveningEnabledKey, value);
+    if (value) {
+      await scheduleEvening();
+    } else {
+      await _notifications.cancel(eveningNotificationId);
+      await _notifications.cancel(snoozeNotificationId);
+    }
+  }
+
+  Future<void> setMorningEnabled(bool value) async {
+    await _prefs.setBool(_morningEnabledKey, value);
+    if (!value) {
+      await _notifications.cancel(morningNotificationId);
+    }
+  }
+
+  /// Requests the runtime permissions the reminders need: POST_NOTIFICATIONS
+  /// (Android 13+) and the exact-alarm permission (Android 12+). No-ops on
+  /// platforms without an Android implementation.
+  Future<void> requestPermissions() async {
+    final android = _notifications
+        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    if (android == null) return;
+    await android.requestNotificationsPermission();
+    await android.requestExactAlarmsPermission();
+  }
+
+  /// The learned average bedtime, as a time-of-day [Duration] since
+  /// midnight, derived from the last [lookbackDays] nights. Falls back to
+  /// [fallbackBedtime] when fewer than [minNightsForLearning] are on record.
+  Future<Duration> learnedBedtime() async {
+    final since = DateTime.now().subtract(const Duration(days: lookbackDays));
+    final nights = await _nightRepository.nightsSince(since);
+    if (nights.length < minNightsForLearning) return fallbackBedtime;
+
+    final minutesOfDay = nights.map((night) {
+      final local = night.startUtc.toLocal();
+      return local.hour * 60 + local.minute;
+    });
+    final average = minutesOfDay.reduce((a, b) => a + b) / nights.length;
+    return Duration(minutes: average.round());
+  }
+
+  /// Schedules (or reschedules) the evening reminder for its next
+  /// occurrence. A no-op when the user has disabled it.
+  Future<void> scheduleEvening() async {
+    await _notifications.cancel(eveningNotificationId);
+    await _notifications.cancel(snoozeNotificationId);
+    if (!eveningEnabled) return;
+
+    final bedtime = await learnedBedtime();
+    final reminderTimeOfDay = _normalizeTimeOfDay(bedtime - eveningLeadTime);
+
+    await _notifications.zonedSchedule(
+      eveningNotificationId,
+      ReminderCopy.eveningTitle,
+      ReminderCopy.eveningBody,
+      _nextOccurrence(reminderTimeOfDay),
+      const NotificationDetails(android: _eveningChannel),
+      uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
+      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+      matchDateTimeComponents: DateTimeComponents.time,
+    );
+  }
+
+  /// Snoozes the evening reminder by [snoozeDuration], re-firing it once.
+  Future<void> snoozeEvening() async {
+    await _notifications.cancel(eveningNotificationId);
+    await _notifications.zonedSchedule(
+      snoozeNotificationId,
+      ReminderCopy.eveningTitle,
+      ReminderCopy.eveningBody,
+      _toTz(DateTime.now().add(snoozeDuration)),
+      const NotificationDetails(android: _eveningChannel),
+      uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
+      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+    );
+  }
+
+  /// Called with the timestamp of the day's first unlock. Schedules the
+  /// morning summary [morningDelay] later, reporting the latest recorded
+  /// night's duration. A no-op if already scheduled for this calendar day,
+  /// if there is no recorded night yet, or if disabled by the user.
+  Future<void> onFirstUnlock(DateTime unlockAt) async {
+    if (!morningEnabled) return;
+
+    final dayKey = DateTime(unlockAt.year, unlockAt.month, unlockAt.day).toIso8601String();
+    if (_prefs.getString(_lastMorningDateKey) == dayKey) return;
+
+    final latest = await _nightRepository.latestNight();
+    if (latest == null) return;
+
+    await _prefs.setString(_lastMorningDateKey, dayKey);
+    await _notifications.zonedSchedule(
+      morningNotificationId,
+      ReminderCopy.morningTitle,
+      ReminderCopy.morningBody(latest.duration),
+      _toTz(unlockAt.add(morningDelay)),
+      const NotificationDetails(android: _morningChannel),
+      uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
+      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+    );
+  }
+
+  /// Re-plans tonight's evening reminder against the latest learned
+  /// bedtime. Intended to run once per day.
+  Future<void> planNightly() => scheduleEvening();
+
+  /// Re-establishes the scheduled evening reminder after the app process
+  /// starts fresh or the device reboots, since Android drops exact alarms
+  /// across both.
+  Future<void> rescheduleOnStartOrBoot() => scheduleEvening();
+
+  tz.TZDateTime _toTz(DateTime local) => tz.TZDateTime.from(local, tz.UTC);
+
+  Duration _normalizeTimeOfDay(Duration timeOfDay) {
+    const minutesPerDay = 24 * 60;
+    final minutes = timeOfDay.inMinutes % minutesPerDay;
+    return Duration(minutes: minutes < 0 ? minutes + minutesPerDay : minutes);
+  }
+
+  tz.TZDateTime _nextOccurrence(Duration timeOfDay) {
+    final now = DateTime.now();
+    var scheduled = DateTime(
+      now.year,
+      now.month,
+      now.day,
+      timeOfDay.inHours,
+      timeOfDay.inMinutes.remainder(60),
+    );
+    if (!scheduled.isAfter(now)) {
+      scheduled = scheduled.add(const Duration(days: 1));
+    }
+    return _toTz(scheduled);
+  }
+}
