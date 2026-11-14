@@ -1,15 +1,301 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/reminder_planner.dart';
+import '../../core/usage_source.dart';
+import '../../data/night_repository.dart';
 import '../strings.dart';
+import '../theme/tokens.dart';
 
-class SettingsScreen extends StatelessWidget {
-  const SettingsScreen({super.key});
+class SettingsScreen extends StatefulWidget {
+  const SettingsScreen({super.key, required this.usageSource, required this.nightRepository});
+
+  final UsageSource usageSource;
+  final NightRepository nightRepository;
+
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObserver {
+  bool? _permissionGranted;
+  ReminderPlanner? _planner;
+  bool _eveningEnabled = true;
+  bool _morningEnabled = true;
+  Duration? _learnedBedtime;
+  bool _exporting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _checkPermission();
+    _initReminderPlanner();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _checkPermission();
+    }
+  }
+
+  Future<void> _checkPermission() async {
+    final granted = await widget.usageSource.hasPermission();
+    if (mounted) setState(() => _permissionGranted = granted);
+  }
+
+  Future<void> _initReminderPlanner() async {
+    final prefs = await SharedPreferences.getInstance();
+    final notifications = FlutterLocalNotificationsPlugin();
+    await notifications.initialize(
+      const InitializationSettings(android: AndroidInitializationSettings('ic_launcher')),
+    );
+    final planner = ReminderPlanner(
+      nightRepository: widget.nightRepository,
+      notifications: notifications,
+      prefs: prefs,
+    );
+    final bedtime = await planner.learnedBedtime();
+    if (!mounted) return;
+    setState(() {
+      _planner = planner;
+      _eveningEnabled = planner.eveningEnabled;
+      _morningEnabled = planner.morningEnabled;
+      _learnedBedtime = bedtime;
+    });
+  }
+
+  static String _timeOfDayLabel(Duration timeOfDay) {
+    final minutes = timeOfDay.inMinutes % (24 * 60);
+    final hours = minutes ~/ 60;
+    final remainder = minutes % 60;
+    return '${hours.toString().padLeft(2, '0')}:${remainder.toString().padLeft(2, '0')}';
+  }
+
+  static String _clockLabel(DateTime local) =>
+      '${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}';
+
+  Future<void> _exportCsv() async {
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _exporting = true);
+    try {
+      final nights = await widget.nightRepository.nightsSince(DateTime(2000));
+      if (nights.isEmpty) {
+        messenger.showSnackBar(const SnackBar(content: Text(AppStrings.settingsExportEmpty)));
+        return;
+      }
+
+      final buffer = StringBuffer('תאריך,שעת שכיבה,שעת יקיצה,משך בדקות,התעוררויות\n');
+      for (final night in nights) {
+        final start = night.startUtc.toLocal();
+        final end = night.endUtc.toLocal();
+        final date =
+            '${start.year}-${start.month.toString().padLeft(2, '0')}-${start.day.toString().padLeft(2, '0')}';
+        buffer.writeln(
+          '$date,${_clockLabel(start)},${_clockLabel(end)},${night.duration.inMinutes},${night.awakenings}',
+        );
+      }
+
+      final dir = await getTemporaryDirectory();
+      final file = File('${dir.path}/sheket_nights.csv');
+      await file.writeAsString(buffer.toString());
+      await Share.shareXFiles([XFile(file.path)], text: AppStrings.settingsExportShareText);
+    } catch (_) {
+      if (mounted) {
+        messenger.showSnackBar(const SnackBar(content: Text(AppStrings.settingsExportFailed)));
+      }
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text(AppStrings.settingsTitle)),
-      body: const Center(child: Text(AppStrings.settingsPlaceholder)),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          children: [
+            _SettingsSection(
+              title: AppStrings.settingsPermissionSection,
+              children: [
+                _SettingsRow(
+                  label: _permissionGranted == true
+                      ? AppStrings.settingsPermissionGranted
+                      : AppStrings.settingsPermissionNotGranted,
+                  trailing: _permissionGranted == true
+                      ? Icon(Icons.check_circle, color: Theme.of(context).colorScheme.secondary)
+                      : TextButton(
+                          onPressed: () async {
+                            await widget.usageSource.openPermissionSettings();
+                            await _checkPermission();
+                          },
+                          child: const Text(AppStrings.settingsPermissionGrant),
+                        ),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.xxl),
+            _SettingsSection(
+              title: AppStrings.settingsRemindersSection,
+              children: [
+                _SettingsRow(
+                  label: AppStrings.settingsEveningReminder,
+                  subtitle: _learnedBedtime != null
+                      ? '${AppStrings.settingsEveningTimeLabel}${_timeOfDayLabel(_learnedBedtime! - ReminderPlanner.eveningLeadTime)}'
+                      : null,
+                  trailing: Switch(
+                    value: _eveningEnabled,
+                    onChanged: _planner == null
+                        ? null
+                        : (value) async {
+                            setState(() => _eveningEnabled = value);
+                            await _planner!.setEveningEnabled(value);
+                          },
+                  ),
+                ),
+                _SettingsRow(
+                  label: AppStrings.settingsMorningReminder,
+                  subtitle: AppStrings.settingsMorningTimeLabel,
+                  trailing: Switch(
+                    value: _morningEnabled,
+                    onChanged: _planner == null
+                        ? null
+                        : (value) async {
+                            setState(() => _morningEnabled = value);
+                            await _planner!.setMorningEnabled(value);
+                          },
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.xxl),
+            _SettingsSection(
+              title: AppStrings.settingsDataSection,
+              children: [
+                _SettingsRow(
+                  label: AppStrings.settingsExportCsv,
+                  onTap: _exporting ? null : _exportCsv,
+                  trailing: _exporting
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.ios_share),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.xxl),
+            Text(AppStrings.settingsPrivacySection, style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: AppSpacing.sm),
+            Text(
+              AppStrings.settingsPrivacyBody,
+              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.7),
+                  ),
+            ),
+            const SizedBox(height: AppSpacing.xxl),
+            Center(
+              child: Text(
+                '${AppStrings.settingsAbout} 1.0.0',
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.5),
+                    ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SettingsSection extends StatelessWidget {
+  const _SettingsSection({required this.title, required this.children});
+
+  final String title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final cardBorder =
+        Theme.of(context).brightness == Brightness.dark ? AppColorsDark.cardBorder : AppColorsLight.cardBorder;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(title, style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: AppSpacing.sm),
+        Container(
+          decoration: BoxDecoration(
+            border: Border.all(color: cardBorder, width: 1),
+            borderRadius: BorderRadius.circular(AppRadii.card),
+          ),
+          child: Column(
+            children: [
+              for (var i = 0; i < children.length; i++) ...[
+                if (i > 0) Divider(height: 1, thickness: 1, color: cardBorder),
+                children[i],
+              ],
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _SettingsRow extends StatelessWidget {
+  const _SettingsRow({required this.label, this.subtitle, this.trailing, this.onTap});
+
+  final String label;
+  final String? subtitle;
+  final Widget? trailing;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.md),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(label, style: Theme.of(context).textTheme.bodyLarge),
+                  if (subtitle != null) ...[
+                    const SizedBox(height: AppSpacing.xs),
+                    Text(
+                      subtitle!,
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                            color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
+                          ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            ?trailing,
+          ],
+        ),
+      ),
     );
   }
 }

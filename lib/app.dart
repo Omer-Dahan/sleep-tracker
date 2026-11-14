@@ -70,7 +70,7 @@ class _NavShellState extends State<_NavShell> {
     final screens = [
       TodayScreen(repository: widget.nightRepository),
       ChartsScreen(repository: widget.nightRepository),
-      const SettingsScreen(),
+      SettingsScreen(usageSource: widget.usageSource, nightRepository: widget.nightRepository),
     ];
     return Scaffold(
       body: IndexedStack(index: _index, children: screens),

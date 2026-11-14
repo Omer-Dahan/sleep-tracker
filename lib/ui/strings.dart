@@ -23,6 +23,25 @@ class AppStrings {
 
   static const settingsTitle = 'הגדרות';
   static const settingsPlaceholder = 'אין הגדרות עדיין';
+  static const settingsPermissionSection = 'הרשאות';
+  static const settingsPermissionGranted = 'גישה לנתוני שימוש ניתנה';
+  static const settingsPermissionNotGranted = 'גישה לנתוני שימוש לא ניתנה';
+  static const settingsPermissionGrant = 'הרשאה';
+  static const settingsRemindersSection = 'תזכורות';
+  static const settingsEveningReminder = 'תזכורת לפני השינה';
+  static const settingsMorningReminder = 'סיכום בוקר';
+  static const settingsEveningTimeLabel = 'מתוזמנת ל-';
+  static const settingsMorningTimeLabel = '20 דקות אחרי היקיצה';
+  static const settingsDataSection = 'נתונים';
+  static const settingsExportCsv = 'ייצוא נתוני שינה (CSV)';
+  static const settingsExportShareText = 'נתוני שינה מהאפליקציה שקט';
+  static const settingsExportEmpty = 'אין עדיין לילות לייצוא';
+  static const settingsExportFailed = 'הייצוא נכשל, נסו שוב';
+  static const settingsPrivacySection = 'פרטיות';
+  static const settingsPrivacyBody =
+      'כל הנתונים נשארים על המכשיר שלך בלבד. האפליקציה לא שולחת אותם לאף שרת, '
+      'ואין צורך בחיבור לאינטרנט כדי להשתמש בה.';
+  static const settingsAbout = 'גרסת אפליקציה';
 
   static const permissionTitle = 'גישה לנתוני שימוש';
   static const permissionBody =
