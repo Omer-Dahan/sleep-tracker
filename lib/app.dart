@@ -1,14 +1,18 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'core/usage_source.dart';
 import 'ui/screens/charts_screen.dart';
+import 'ui/screens/permission_screen.dart';
 import 'ui/screens/settings_screen.dart';
 import 'ui/screens/today_screen.dart';
 import 'ui/strings.dart';
 import 'ui/theme/app_theme.dart';
 
 class SheketApp extends StatelessWidget {
-  const SheketApp({super.key});
+  SheketApp({super.key, UsageSource? usageSource}) : usageSource = usageSource ?? PlatformUsageSource();
+
+  final UsageSource usageSource;
 
   @override
   Widget build(BuildContext context) {
@@ -30,7 +34,10 @@ class SheketApp extends StatelessWidget {
           child: child ?? const SizedBox.shrink(),
         );
       },
-      home: const _NavShell(),
+      home: UsagePermissionGate(
+        usageSource: usageSource,
+        child: const _NavShell(),
+      ),
     );
   }
 }

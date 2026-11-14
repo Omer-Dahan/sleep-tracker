@@ -14,4 +14,11 @@ class AppStrings {
 
   static const settingsTitle = 'הגדרות';
   static const settingsPlaceholder = 'אין הגדרות עדיין';
+
+  static const permissionTitle = 'גישה לנתוני שימוש';
+  static const permissionBody =
+      'כדי לזהות שעות שינה ויקיצה, האפליקציה צריכה הרשאת "גישה לנתוני שימוש" '
+      '(Usage Access). ההרשאה ניתנת במסך ההגדרות של המערכת, ואינה חושפת '
+      'תוכן גלוי - רק האם המסך נעול או פתוח ובאיזה זמן.';
+  static const permissionOpenSettings = 'פתיחת הגדרות המערכת';
 }
