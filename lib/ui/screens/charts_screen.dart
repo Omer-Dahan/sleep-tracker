@@ -115,12 +115,15 @@ class _ChartsContent extends StatelessWidget {
     final hours = averageMinutes ~/ 60;
     final minutes = averageMinutes % 60;
 
+    // Matches the Material 3 NavigationBar default height in app.dart, so the
+    // scatter caption clears the bottom nav bar with extra breathing room.
+    const navigationBarHeight = 80.0;
     return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(
         AppSpacing.xl,
         AppSpacing.xl,
         AppSpacing.xl,
-        AppSpacing.xl + MediaQuery.of(context).padding.bottom + AppSpacing.xxl,
+        navigationBarHeight + 24,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
