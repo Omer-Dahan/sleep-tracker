@@ -17,9 +17,9 @@ class AppStrings {
   static const todaySegmentOne = 'קטע שינה אחד';
   static const todayCorrected = 'תוקן ידנית';
   static const todayWeekTitle = 'השבוע';
-  static const todayAvgBedtime = 'שכיבה ממוצעת';
+  static const todayAvgBedtime = 'שעת שינה ממוצעת';
   static const todayAvgDuration = 'משך שינה ממוצע';
-  static const todayAvgAwakenings = 'התעוררויות ממוצע';
+  static const todayAvgAwakenings = 'ממוצע התעוררויות';
   static const todayReminderOff = 'תזכורת ערב כבויה';
 
   static const chartsTitle = 'גרפים';

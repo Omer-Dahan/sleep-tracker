@@ -307,7 +307,9 @@ class _WeekSummaryCard extends StatelessWidget {
       avgDuration = _formatHoursMinutes(Duration(minutes: durationMinutes.round()));
 
       final awakenings = week.map((n) => n.awakenings).reduce((a, b) => a + b) / week.length;
-      avgAwakenings = awakenings.toStringAsFixed(1);
+      avgAwakenings = awakenings == awakenings.roundToDouble()
+          ? awakenings.toStringAsFixed(0)
+          : awakenings.toStringAsFixed(1);
     }
 
     return Container(
