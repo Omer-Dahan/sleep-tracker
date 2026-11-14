@@ -46,6 +46,13 @@ class ReminderPlanner {
   static const _morningEnabledKey = 'reminder_morning_enabled';
   static const _lastMorningDateKey = 'reminder_last_morning_date';
 
+  static const _permissionDenialMessage =
+      'לא ניתן להפעיל את התזכורת בלי אישור להתראות ולהתראות מדויקות במכשיר.';
+
+  /// Hebrew line explaining why the evening reminder could not be enabled,
+  /// set when the user refuses the required permissions. Null otherwise.
+  String? eveningPermissionDenialReason;
+
   static const fallbackBedtime = Duration(hours: 22, minutes: 45);
   static const eveningLeadTime = Duration(minutes: 30);
   static const snoozeDuration = Duration(minutes: 10);
@@ -71,15 +78,28 @@ class ReminderPlanner {
 
   bool get morningEnabled => _prefs.getBool(_morningEnabledKey) ?? true;
 
-  /// Toggle backing settings expose to the user.
+  /// Toggle backing settings expose to the user. Turning the evening
+  /// reminder on requests the notification and exact-alarm permissions
+  /// first; if the user refuses either, the toggle is left off and
+  /// [eveningPermissionDenialReason] explains why in Hebrew.
   Future<void> setEveningEnabled(bool value) async {
-    await _prefs.setBool(_eveningEnabledKey, value);
-    if (value) {
-      await scheduleEvening();
-    } else {
+    if (!value) {
+      await _prefs.setBool(_eveningEnabledKey, false);
       await _notifications.cancel(eveningNotificationId);
       await _notifications.cancel(snoozeNotificationId);
+      return;
     }
+
+    final granted = await requestPermissions();
+    if (!granted) {
+      await _prefs.setBool(_eveningEnabledKey, false);
+      eveningPermissionDenialReason = _permissionDenialMessage;
+      return;
+    }
+
+    eveningPermissionDenialReason = null;
+    await _prefs.setBool(_eveningEnabledKey, true);
+    await scheduleEvening();
   }
 
   Future<void> setMorningEnabled(bool value) async {
@@ -90,14 +110,26 @@ class ReminderPlanner {
   }
 
   /// Requests the runtime permissions the reminders need: POST_NOTIFICATIONS
-  /// (Android 13+) and the exact-alarm permission (Android 12+). No-ops on
-  /// platforms without an Android implementation.
-  Future<void> requestPermissions() async {
+  /// (Android 13+) and the exact-alarm permission (Android 12+). Returns
+  /// whether both were granted. No-ops (returning true) on platforms
+  /// without an Android implementation.
+  Future<bool> requestPermissions() async {
     final android = _notifications
         .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
-    if (android == null) return;
-    await android.requestNotificationsPermission();
-    await android.requestExactAlarmsPermission();
+    if (android == null) return true;
+    final notificationsGranted = await android.requestNotificationsPermission() ?? false;
+    final exactAlarmsGranted = await android.requestExactAlarmsPermission() ?? false;
+    return notificationsGranted && exactAlarmsGranted;
+  }
+
+  /// The evening reminder's next scheduled time of day, formatted in
+  /// Hebrew for display next to the settings toggle.
+  Future<String> eveningReminderTimeLabel() async {
+    final bedtime = await learnedBedtime();
+    final reminderTimeOfDay = _normalizeTimeOfDay(bedtime - eveningLeadTime);
+    final hours = reminderTimeOfDay.inHours.toString().padLeft(2, '0');
+    final minutes = reminderTimeOfDay.inMinutes.remainder(60).toString().padLeft(2, '0');
+    return 'התזכורת הבאה בשעה $hours:$minutes';
   }
 
   /// The learned average bedtime, as a time-of-day [Duration] since

@@ -27,7 +27,8 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   ReminderPlanner? _planner;
   bool _eveningEnabled = true;
   bool _morningEnabled = true;
-  Duration? _learnedBedtime;
+  String? _eveningTimeLabel;
+  String? _eveningDenialReason;
   bool _exporting = false;
 
   @override
@@ -67,21 +68,27 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       notifications: notifications,
       prefs: prefs,
     );
-    final bedtime = await planner.learnedBedtime();
+    final eveningTimeLabel = await planner.eveningReminderTimeLabel();
     if (!mounted) return;
     setState(() {
       _planner = planner;
       _eveningEnabled = planner.eveningEnabled;
       _morningEnabled = planner.morningEnabled;
-      _learnedBedtime = bedtime;
+      _eveningTimeLabel = eveningTimeLabel;
     });
   }
 
-  static String _timeOfDayLabel(Duration timeOfDay) {
-    final minutes = timeOfDay.inMinutes % (24 * 60);
-    final hours = minutes ~/ 60;
-    final remainder = minutes % 60;
-    return '${hours.toString().padLeft(2, '0')}:${remainder.toString().padLeft(2, '0')}';
+  Future<void> _setEveningEnabled(bool value) async {
+    final planner = _planner;
+    if (planner == null) return;
+    await planner.setEveningEnabled(value);
+    final eveningTimeLabel = await planner.eveningReminderTimeLabel();
+    if (!mounted) return;
+    setState(() {
+      _eveningEnabled = planner.eveningEnabled;
+      _eveningDenialReason = planner.eveningPermissionDenialReason;
+      _eveningTimeLabel = eveningTimeLabel;
+    });
   }
 
   static String _clockLabel(DateTime local) =>
@@ -154,17 +161,12 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
               children: [
                 _SettingsRow(
                   label: AppStrings.settingsEveningReminder,
-                  subtitle: _learnedBedtime != null
-                      ? '${AppStrings.settingsEveningTimeLabel}${_timeOfDayLabel(_learnedBedtime! - ReminderPlanner.eveningLeadTime)}'
-                      : null,
+                  subtitle: _eveningEnabled
+                      ? _eveningTimeLabel
+                      : _eveningDenialReason,
                   trailing: Switch(
                     value: _eveningEnabled,
-                    onChanged: _planner == null
-                        ? null
-                        : (value) async {
-                            setState(() => _eveningEnabled = value);
-                            await _planner!.setEveningEnabled(value);
-                          },
+                    onChanged: _planner == null ? null : _setEveningEnabled,
                   ),
                 ),
                 _SettingsRow(
