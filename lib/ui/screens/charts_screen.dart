@@ -1,15 +1,339 @@
 import 'package:flutter/material.dart';
 
+import '../../data/night_repository.dart';
 import '../strings.dart';
+import '../theme/tokens.dart';
 
-class ChartsScreen extends StatelessWidget {
-  const ChartsScreen({super.key});
+enum _Range { week, month }
+
+class ChartsScreen extends StatefulWidget {
+  const ChartsScreen({super.key, required this.repository});
+
+  final NightRepository repository;
+
+  @override
+  State<ChartsScreen> createState() => _ChartsScreenState();
+}
+
+class _ChartsScreenState extends State<ChartsScreen> {
+  List<Night> _nights = const [];
+  bool _loading = true;
+  _Range _range = _Range.week;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final since = DateTime.now().subtract(const Duration(days: 29));
+    final nights = await widget.repository.nightsSince(DateTime(since.year, since.month, since.day));
+    if (mounted) {
+      setState(() {
+        _nights = nights;
+        _loading = false;
+      });
+    }
+  }
+
+  List<Night> get _visibleNights {
+    final days = _range == _Range.week ? 6 : 29;
+    final cutoff = DateTime.now().subtract(Duration(days: days));
+    final cutoffDate = DateTime(cutoff.year, cutoff.month, cutoff.day);
+    return _nights.where((n) => !n.startUtc.toLocal().isBefore(cutoffDate)).toList()
+      ..sort((a, b) => a.startUtc.compareTo(b.startUtc));
+  }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(title: const Text(AppStrings.chartsTitle)),
-      body: const Center(child: Text(AppStrings.chartsPlaceholder)),
+      body: SafeArea(
+        child: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : _nights.length < 2
+                ? const _EmptyState()
+                : _ChartsContent(
+                    nights: _visibleNights,
+                    range: _range,
+                    onRangeChanged: (range) => setState(() => _range = range),
+                  ),
+      ),
     );
+  }
+}
+
+class _EmptyState extends StatelessWidget {
+  const _EmptyState();
+
+  @override
+  Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(AppSpacing.xxl),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.show_chart_outlined, size: 40, color: muted),
+            const SizedBox(height: AppSpacing.lg),
+            Text(
+              AppStrings.chartsPlaceholder,
+              style: textTheme.bodyLarge?.copyWith(color: muted),
+              textAlign: TextAlign.center,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ChartsContent extends StatelessWidget {
+  const _ChartsContent({required this.nights, required this.range, required this.onRangeChanged});
+
+  final List<Night> nights;
+  final _Range range;
+  final ValueChanged<_Range> onRangeChanged;
+
+  static String _twoDigits(int value) => value.toString().padLeft(2, '0');
+
+  @override
+  Widget build(BuildContext context) {
+    final totalMinutes = nights.fold<int>(0, (sum, n) => sum + n.duration.inMinutes);
+    final averageMinutes = nights.isEmpty ? 0 : totalMinutes ~/ nights.length;
+    final hours = averageMinutes ~/ 60;
+    final minutes = averageMinutes % 60;
+
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(AppSpacing.xl),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SegmentedButton<_Range>(
+            segments: const [
+              ButtonSegment(value: _Range.week, label: Text(AppStrings.chartsRangeWeek)),
+              ButtonSegment(value: _Range.month, label: Text(AppStrings.chartsRangeMonth)),
+            ],
+            selected: {range},
+            onSelectionChanged: (selection) => onRangeChanged(selection.first),
+          ),
+          const SizedBox(height: AppSpacing.xxl),
+          Text(AppStrings.chartsAverageDuration, style: Theme.of(context).textTheme.titleMedium, textAlign: TextAlign.center),
+          const SizedBox(height: AppSpacing.sm),
+          Text(
+            '$hours:${_twoDigits(minutes)}',
+            style: Theme.of(context).textTheme.displayLarge?.copyWith(fontSize: 48),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: AppSpacing.xxl),
+          Text(AppStrings.chartsPerNight, style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: AppSpacing.lg),
+          SizedBox(height: 160, child: _DurationBarChart(nights: nights, range: range)),
+          const SizedBox(height: AppSpacing.xxl),
+          Text(AppStrings.chartsBedtimeVsDuration, style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: AppSpacing.lg),
+          SizedBox(height: 180, child: _BedtimeDurationChart(nights: nights)),
+        ],
+      ),
+    );
+  }
+}
+
+class _DurationBarChart extends StatelessWidget {
+  const _DurationBarChart({required this.nights, required this.range});
+
+  final List<Night> nights;
+  final _Range range;
+
+  static const _weekdayLabels = ['א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ש'];
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final barColor = Theme.of(context).brightness == Brightness.dark ? AppColorsDark.terracotta : AppColorsLight.terracotta;
+    final gridColor = Theme.of(context).brightness == Brightness.dark ? AppColorsDark.cardBorder : AppColorsLight.cardBorder;
+
+    final days = range == _Range.week ? 7 : 30;
+    final today = DateTime.now();
+    final dates = List.generate(
+      days,
+      (i) => DateTime(today.year, today.month, today.day).subtract(Duration(days: days - 1 - i)),
+    );
+    final hoursByDay = dates.map((day) {
+      final night = nights.where((n) {
+        final start = n.startUtc.toLocal();
+        return start.year == day.year && start.month == day.month && start.day == day.day;
+      }).firstOrNull;
+      return night != null ? night.duration.inMinutes / 60 : null;
+    }).toList();
+
+    final maxHours = hoursByDay.whereType<double>().fold<double>(1, (max, h) => h > max ? h : max);
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return CustomPaint(
+          size: Size(constraints.maxWidth, constraints.maxHeight),
+          painter: _BarChartPainter(
+            values: hoursByDay,
+            maxValue: maxHours,
+            barColor: barColor,
+            gridColor: gridColor,
+            labelStyle: Theme.of(context).textTheme.bodySmall?.copyWith(color: colorScheme.onSurface.withValues(alpha: 0.6)) ??
+                const TextStyle(),
+            labelFor: range == _Range.week
+                ? (i) => _weekdayLabels[dates[i].weekday % 7]
+                : (i) => dates[i].day % 5 == 0 ? '${dates[i].day}' : '',
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _BarChartPainter extends CustomPainter {
+  _BarChartPainter({
+    required this.values,
+    required this.maxValue,
+    required this.barColor,
+    required this.gridColor,
+    required this.labelStyle,
+    required this.labelFor,
+  });
+
+  final List<double?> values;
+  final double maxValue;
+  final Color barColor;
+  final Color gridColor;
+  final TextStyle labelStyle;
+  final String Function(int index) labelFor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final labelHeight = 18.0;
+    final chartHeight = size.height - labelHeight;
+    final gridPaint = Paint()
+      ..color = gridColor
+      ..strokeWidth = 1;
+    canvas.drawLine(Offset(0, chartHeight), Offset(size.width, chartHeight), gridPaint);
+
+    final slotWidth = size.width / values.length;
+    final barWidth = (slotWidth * 0.5).clamp(2.0, 24.0);
+    final barPaint = Paint()..color = barColor;
+
+    for (var i = 0; i < values.length; i++) {
+      final value = values[i];
+      final slotCenter = slotWidth * i + slotWidth / 2;
+      if (value != null) {
+        final barHeight = maxValue == 0 ? 0.0 : (value / maxValue) * (chartHeight - 4);
+        final rect = Rect.fromLTWH(slotCenter - barWidth / 2, chartHeight - barHeight, barWidth, barHeight);
+        canvas.drawRRect(RRect.fromRectAndRadius(rect, const Radius.circular(3)), barPaint);
+      }
+
+      final label = labelFor(i);
+      if (label.isNotEmpty) {
+        final painter = TextPainter(
+          text: TextSpan(text: label, style: labelStyle),
+          textDirection: TextDirection.ltr,
+          textAlign: TextAlign.center,
+        )..layout(maxWidth: slotWidth);
+        painter.paint(canvas, Offset(slotCenter - painter.width / 2, chartHeight + 2));
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _BarChartPainter oldDelegate) {
+    return oldDelegate.values != values || oldDelegate.maxValue != maxValue || oldDelegate.barColor != barColor;
+  }
+}
+
+class _BedtimeDurationChart extends StatelessWidget {
+  const _BedtimeDurationChart({required this.nights});
+
+  final List<Night> nights;
+
+  @override
+  Widget build(BuildContext context) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final dotColor = Theme.of(context).brightness == Brightness.dark ? AppColorsDark.pine : AppColorsLight.pine;
+    final gridColor = Theme.of(context).brightness == Brightness.dark ? AppColorsDark.cardBorder : AppColorsLight.cardBorder;
+
+    final points = nights.map((n) {
+      final bedtime = n.startUtc.toLocal();
+      // Hours after 18:00, wrapping past midnight, so a 20:00-08:00 range maps to 0-14.
+      final hourOfEvening = (bedtime.hour - 18) % 24 + bedtime.minute / 60;
+      return _ScatterPoint(x: hourOfEvening, y: n.duration.inMinutes / 60);
+    }).toList();
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return CustomPaint(
+          size: Size(constraints.maxWidth, constraints.maxHeight),
+          painter: _ScatterChartPainter(
+            points: points,
+            dotColor: dotColor,
+            gridColor: gridColor,
+            labelStyle: Theme.of(context).textTheme.bodySmall?.copyWith(color: colorScheme.onSurface.withValues(alpha: 0.6)) ??
+                const TextStyle(),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _ScatterPoint {
+  const _ScatterPoint({required this.x, required this.y});
+
+  final double x;
+  final double y;
+}
+
+class _ScatterChartPainter extends CustomPainter {
+  _ScatterChartPainter({required this.points, required this.dotColor, required this.gridColor, required this.labelStyle});
+
+  final List<_ScatterPoint> points;
+  final Color dotColor;
+  final Color gridColor;
+  final TextStyle labelStyle;
+
+  static const _maxX = 14.0; // 18:00 through 08:00 the next day.
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final labelHeight = 18.0;
+    final chartHeight = size.height - labelHeight;
+    final maxY = points.map((p) => p.y).fold<double>(1, (max, y) => y > max ? y : max);
+
+    final gridPaint = Paint()
+      ..color = gridColor
+      ..strokeWidth = 1;
+    canvas.drawLine(Offset(0, 0), Offset(0, chartHeight), gridPaint);
+    canvas.drawLine(Offset(0, chartHeight), Offset(size.width, chartHeight), gridPaint);
+
+    final dotPaint = Paint()..color = dotColor;
+    for (final point in points) {
+      final dx = (point.x.clamp(0, _maxX) / _maxX) * size.width;
+      final dy = chartHeight - (point.y / maxY) * (chartHeight - 4);
+      canvas.drawCircle(Offset(dx, dy), 4, dotPaint);
+    }
+
+    for (final hourLabel in const [20, 0, 4, 8]) {
+      final x = (((hourLabel - 18) % 24) / _maxX) * size.width;
+      final text = '${hourLabel.toString().padLeft(2, '0')}:00';
+      final painter = TextPainter(
+        text: TextSpan(text: text, style: labelStyle),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      painter.paint(canvas, Offset((x - painter.width / 2).clamp(0, size.width - painter.width), chartHeight + 2));
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _ScatterChartPainter oldDelegate) {
+    return oldDelegate.points != points || oldDelegate.dotColor != dotColor;
   }
 }

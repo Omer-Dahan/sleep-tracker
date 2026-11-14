@@ -69,7 +69,7 @@ class _NavShellState extends State<_NavShell> {
   Widget build(BuildContext context) {
     final screens = [
       TodayScreen(repository: widget.nightRepository),
-      const ChartsScreen(),
+      ChartsScreen(repository: widget.nightRepository),
       const SettingsScreen(),
     ];
     return Scaffold(

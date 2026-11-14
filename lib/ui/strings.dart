@@ -14,7 +14,12 @@ class AppStrings {
   static const todayAwakenings = 'יקיצות';
 
   static const chartsTitle = 'גרפים';
-  static const chartsPlaceholder = 'אין עדיין נתונים להצגה';
+  static const chartsPlaceholder = 'אין עדיין מספיק נתונים להצגת גרפים';
+  static const chartsRangeWeek = 'שבוע';
+  static const chartsRangeMonth = 'חודש';
+  static const chartsAverageDuration = 'ממוצע משך שינה';
+  static const chartsPerNight = 'משך שינה לפי לילה';
+  static const chartsBedtimeVsDuration = 'שעת שכיבה מול משך שינה';
 
   static const settingsTitle = 'הגדרות';
   static const settingsPlaceholder = 'אין הגדרות עדיין';
