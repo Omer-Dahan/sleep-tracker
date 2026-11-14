@@ -139,11 +139,11 @@ class _ChartsContent extends StatelessWidget {
           const SizedBox(height: AppSpacing.xxl),
           Text(AppStrings.chartsPerNight, style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: AppSpacing.lg),
-          SizedBox(height: 160, child: _DurationBarChart(nights: nights, range: range, repository: repository)),
+          SizedBox(height: 190, child: _DurationBarChart(nights: nights, range: range, repository: repository)),
           const SizedBox(height: AppSpacing.xxl),
           Text(AppStrings.chartsBedtimeVsDuration, style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: AppSpacing.lg),
-          SizedBox(height: 180, child: _BedtimeDurationChart(nights: nights)),
+          _BedtimeDurationChart(nights: nights),
         ],
       ),
     );
@@ -186,8 +186,9 @@ class _DurationBarChart extends StatelessWidget {
         return GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTapUp: (details) {
-            final slotWidth = constraints.maxWidth / nightsByDay.length;
-            final index = (details.localPosition.dx / slotWidth).floor().clamp(0, nightsByDay.length - 1);
+            const yAxisWidth = 26.0;
+            final slotWidth = (constraints.maxWidth - yAxisWidth) / nightsByDay.length;
+            final index = ((details.localPosition.dx - yAxisWidth) / slotWidth).floor().clamp(0, nightsByDay.length - 1);
             final night = nightsByDay[index];
             if (night == null) return;
             Navigator.of(context).push(
@@ -231,26 +232,66 @@ class _BarChartPainter extends CustomPainter {
   final TextStyle labelStyle;
   final String Function(int index) labelFor;
 
+  static String _formatHours(double hours) {
+    final totalMinutes = (hours * 60).round();
+    final h = totalMinutes ~/ 60;
+    final m = totalMinutes % 60;
+    return '$h:${m.toString().padLeft(2, '0')}';
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
-    final labelHeight = 18.0;
-    final chartHeight = size.height - labelHeight;
+    const valueLabelHeight = 14.0;
+    const bottomLabelHeight = 16.0;
+    const yAxisWidth = 26.0;
+
+    final chartTop = valueLabelHeight;
+    final chartBottom = size.height - bottomLabelHeight;
+    final chartHeight = chartBottom - chartTop;
+    final chartLeft = yAxisWidth;
+    final chartWidth = size.width - chartLeft;
+
+    var axisMax = maxValue <= 0 ? 1.0 : maxValue;
+    var step = (axisMax / 4 * 2).ceilToDouble() / 2;
+    if (step <= 0) step = 1;
+    axisMax = step * 4;
+
     final gridPaint = Paint()
       ..color = gridColor
       ..strokeWidth = 1;
-    canvas.drawLine(Offset(0, chartHeight), Offset(size.width, chartHeight), gridPaint);
 
-    final slotWidth = size.width / values.length;
+    for (var tick = 0; tick <= 4; tick++) {
+      final tickValue = step * tick;
+      final y = chartBottom - (tickValue / axisMax) * chartHeight;
+      canvas.drawLine(Offset(chartLeft, y), Offset(size.width, y), gridPaint);
+      final label = tickValue == tickValue.roundToDouble() ? tickValue.round().toString() : tickValue.toStringAsFixed(1);
+      final tickPainter = TextPainter(
+        text: TextSpan(text: label, style: labelStyle),
+        textDirection: TextDirection.ltr,
+        textAlign: TextAlign.right,
+      )..layout(maxWidth: yAxisWidth - 4);
+      tickPainter.paint(canvas, Offset(yAxisWidth - 4 - tickPainter.width, y - tickPainter.height / 2));
+    }
+
+    final slotWidth = chartWidth / values.length;
     final barWidth = (slotWidth * 0.5).clamp(2.0, 24.0);
     final barPaint = Paint()..color = barColor;
 
     for (var i = 0; i < values.length; i++) {
       final value = values[i];
-      final slotCenter = slotWidth * i + slotWidth / 2;
+      final slotCenter = chartLeft + slotWidth * i + slotWidth / 2;
       if (value != null) {
-        final barHeight = maxValue == 0 ? 0.0 : (value / maxValue) * (chartHeight - 4);
-        final rect = Rect.fromLTWH(slotCenter - barWidth / 2, chartHeight - barHeight, barWidth, barHeight);
+        final barHeight = axisMax == 0 ? 0.0 : (value / axisMax) * chartHeight;
+        final rect = Rect.fromLTWH(slotCenter - barWidth / 2, chartBottom - barHeight, barWidth, barHeight);
         canvas.drawRRect(RRect.fromRectAndRadius(rect, const Radius.circular(3)), barPaint);
+
+        final valuePainter = TextPainter(
+          text: TextSpan(text: _formatHours(value), style: labelStyle),
+          textDirection: TextDirection.ltr,
+          textAlign: TextAlign.center,
+        )..layout(maxWidth: slotWidth);
+        final valueY = (chartBottom - barHeight - valuePainter.height - 2).clamp(0.0, chartBottom);
+        valuePainter.paint(canvas, Offset(slotCenter - valuePainter.width / 2, valueY));
       }
 
       final label = labelFor(i);
@@ -260,7 +301,7 @@ class _BarChartPainter extends CustomPainter {
           textDirection: TextDirection.ltr,
           textAlign: TextAlign.center,
         )..layout(maxWidth: slotWidth);
-        painter.paint(canvas, Offset(slotCenter - painter.width / 2, chartHeight + 2));
+        painter.paint(canvas, Offset(slotCenter - painter.width / 2, chartBottom + 2));
       }
     }
   }
@@ -289,19 +330,33 @@ class _BedtimeDurationChart extends StatelessWidget {
       return _ScatterPoint(x: hourOfEvening, y: n.duration.inMinutes / 60);
     }).toList();
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        return CustomPaint(
-          size: Size(constraints.maxWidth, constraints.maxHeight),
-          painter: _ScatterChartPainter(
-            points: points,
-            dotColor: dotColor,
-            gridColor: gridColor,
-            labelStyle: Theme.of(context).textTheme.bodySmall?.copyWith(color: colorScheme.onSurface.withValues(alpha: 0.6)) ??
-                const TextStyle(),
+    final averageX = points.isEmpty ? null : points.fold<double>(0, (sum, p) => sum + p.x) / points.length;
+    final labelStyle = Theme.of(context).textTheme.bodySmall?.copyWith(color: colorScheme.onSurface.withValues(alpha: 0.6)) ??
+        const TextStyle();
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(
+          height: 180,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              return CustomPaint(
+                size: Size(constraints.maxWidth, constraints.maxHeight),
+                painter: _ScatterChartPainter(
+                  points: points,
+                  averageX: averageX,
+                  dotColor: dotColor,
+                  gridColor: gridColor,
+                  labelStyle: labelStyle,
+                ),
+              );
+            },
           ),
-        );
-      },
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        Text(AppStrings.chartsBedtimeCaption, style: labelStyle, textAlign: TextAlign.center),
+      ],
     );
   }
 }
@@ -314,9 +369,16 @@ class _ScatterPoint {
 }
 
 class _ScatterChartPainter extends CustomPainter {
-  _ScatterChartPainter({required this.points, required this.dotColor, required this.gridColor, required this.labelStyle});
+  _ScatterChartPainter({
+    required this.points,
+    required this.averageX,
+    required this.dotColor,
+    required this.gridColor,
+    required this.labelStyle,
+  });
 
   final List<_ScatterPoint> points;
+  final double? averageX;
   final Color dotColor;
   final Color gridColor;
   final TextStyle labelStyle;
@@ -325,36 +387,69 @@ class _ScatterChartPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final labelHeight = 18.0;
-    final chartHeight = size.height - labelHeight;
-    final maxY = points.map((p) => p.y).fold<double>(1, (max, y) => y > max ? y : max);
+    const bottomLabelHeight = 18.0;
+    const yAxisWidth = 30.0;
+    final chartHeight = size.height - bottomLabelHeight;
+    final chartLeft = yAxisWidth;
+    final chartWidth = size.width - chartLeft;
+
+    var maxY = points.map((p) => p.y).fold<double>(1, (max, y) => y > max ? y : max);
+    var yStep = (maxY / 4 * 2).ceilToDouble() / 2;
+    if (yStep <= 0) yStep = 1;
+    maxY = yStep * 4;
 
     final gridPaint = Paint()
       ..color = gridColor
       ..strokeWidth = 1;
-    canvas.drawLine(Offset(0, 0), Offset(0, chartHeight), gridPaint);
-    canvas.drawLine(Offset(0, chartHeight), Offset(size.width, chartHeight), gridPaint);
+    canvas.drawLine(Offset(chartLeft, 0), Offset(chartLeft, chartHeight), gridPaint);
+    canvas.drawLine(Offset(chartLeft, chartHeight), Offset(size.width, chartHeight), gridPaint);
+
+    for (var tick = 0; tick <= 4; tick++) {
+      final tickValue = yStep * tick;
+      final y = chartHeight - (tickValue / maxY) * chartHeight;
+      final label = tickValue == tickValue.roundToDouble() ? tickValue.round().toString() : tickValue.toStringAsFixed(1);
+      final tickPainter = TextPainter(
+        text: TextSpan(text: label, style: labelStyle),
+        textDirection: TextDirection.ltr,
+        textAlign: TextAlign.right,
+      )..layout(maxWidth: yAxisWidth - 4);
+      tickPainter.paint(canvas, Offset(yAxisWidth - 4 - tickPainter.width, y - tickPainter.height / 2));
+    }
+
+    if (averageX != null) {
+      final dashPaint = Paint()
+        ..color = dotColor.withValues(alpha: 0.6)
+        ..strokeWidth = 1.5;
+      final x = chartLeft + (averageX!.clamp(0, _maxX) / _maxX) * chartWidth;
+      const dashHeight = 4.0;
+      const gap = 3.0;
+      var y = 0.0;
+      while (y < chartHeight) {
+        canvas.drawLine(Offset(x, y), Offset(x, (y + dashHeight).clamp(0, chartHeight)), dashPaint);
+        y += dashHeight + gap;
+      }
+    }
 
     final dotPaint = Paint()..color = dotColor;
     for (final point in points) {
-      final dx = (point.x.clamp(0, _maxX) / _maxX) * size.width;
-      final dy = chartHeight - (point.y / maxY) * (chartHeight - 4);
+      final dx = chartLeft + (point.x.clamp(0, _maxX) / _maxX) * chartWidth;
+      final dy = chartHeight - (point.y / maxY) * chartHeight;
       canvas.drawCircle(Offset(dx, dy), 4, dotPaint);
     }
 
     for (final hourLabel in const [20, 0, 4, 8]) {
-      final x = (((hourLabel - 18) % 24) / _maxX) * size.width;
+      final x = chartLeft + (((hourLabel - 18) % 24) / _maxX) * chartWidth;
       final text = '${hourLabel.toString().padLeft(2, '0')}:00';
       final painter = TextPainter(
         text: TextSpan(text: text, style: labelStyle),
         textDirection: TextDirection.ltr,
       )..layout();
-      painter.paint(canvas, Offset((x - painter.width / 2).clamp(0, size.width - painter.width), chartHeight + 2));
+      painter.paint(canvas, Offset((x - painter.width / 2).clamp(chartLeft, size.width - painter.width), chartHeight + 2));
     }
   }
 
   @override
   bool shouldRepaint(covariant _ScatterChartPainter oldDelegate) {
-    return oldDelegate.points != points || oldDelegate.dotColor != dotColor;
+    return oldDelegate.points != points || oldDelegate.averageX != averageX || oldDelegate.dotColor != dotColor;
   }
 }

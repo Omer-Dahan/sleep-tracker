@@ -22,6 +22,7 @@ class AppStrings {
   static const chartsAverageDuration = 'ממוצע משך שינה';
   static const chartsPerNight = 'משך שינה לפי לילה';
   static const chartsBedtimeVsDuration = 'שעת שכיבה מול משך שינה';
+  static const chartsBedtimeCaption = 'כל נקודה מייצגת לילה אחד. הקו המקווקו מציג את שעת השכיבה הממוצעת.';
 
   static const settingsTitle = 'הגדרות';
   static const settingsPlaceholder = 'אין הגדרות עדיין';
