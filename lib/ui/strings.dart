@@ -12,8 +12,15 @@ class AppStrings {
   static const todayBedtime = 'שעת שכיבה';
   static const todayWakeTime = 'שעת יקיצה';
   static const todayAwakenings = 'יקיצות';
-  static const todayLastNightTitle = 'הלילה האחרון';
+  static const todayLastNightTitle = 'פתח את הלילה';
   static const todayDragHint = 'גרור את הקצוות כדי לתקן';
+  static const todaySegmentOne = 'קטע שינה אחד';
+  static const todayCorrected = 'תוקן ידנית';
+  static const todayWeekTitle = 'השבוע';
+  static const todayAvgBedtime = 'שכיבה ממוצעת';
+  static const todayAvgDuration = 'משך שינה ממוצע';
+  static const todayAvgAwakenings = 'התעוררויות ממוצע';
+  static const todayReminderOff = 'תזכורת ערב כבויה';
 
   static const chartsTitle = 'גרפים';
   static const chartsPlaceholder = 'אין עדיין מספיק נתונים להצגת גרפים';

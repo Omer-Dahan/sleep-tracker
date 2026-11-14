@@ -86,7 +86,10 @@ class _NavShellState extends State<_NavShell> {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
     final screens = [
-      TodayScreen(repository: widget.nightRepository),
+      TodayScreen(
+        repository: widget.nightRepository,
+        onOpenSettings: () => setState(() => _index = 2),
+      ),
       ChartsScreen(repository: widget.nightRepository),
       SettingsScreen(usageSource: widget.usageSource, nightRepository: widget.nightRepository),
     ];

@@ -1,5 +1,8 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/reminder_planner.dart';
 import '../../data/demo_seed.dart';
 import '../../data/night_repository.dart';
 import '../strings.dart';
@@ -7,9 +10,10 @@ import '../theme/tokens.dart';
 import 'night_screen.dart';
 
 class TodayScreen extends StatefulWidget {
-  const TodayScreen({super.key, required this.repository});
+  const TodayScreen({super.key, required this.repository, this.onOpenSettings});
 
   final NightRepository repository;
+  final VoidCallback? onOpenSettings;
 
   @override
   State<TodayScreen> createState() => _TodayScreenState();
@@ -20,11 +24,14 @@ class _TodayScreenState extends State<TodayScreen> {
   List<Night> _week = const [];
   List<NightSegment> _segments = const [];
   bool _loading = true;
+  bool _reminderEnabled = false;
+  String? _reminderTimeLabel;
 
   @override
   void initState() {
     super.initState();
     _load();
+    _loadReminderStatus();
   }
 
   Future<void> _load() async {
@@ -38,6 +45,24 @@ class _TodayScreenState extends State<TodayScreen> {
         _week = week;
         _segments = segments;
         _loading = false;
+      });
+    }
+  }
+
+  Future<void> _loadReminderStatus() async {
+    final prefs = await SharedPreferences.getInstance();
+    final notifications = FlutterLocalNotificationsPlugin();
+    final planner = ReminderPlanner(
+      nightRepository: widget.repository,
+      notifications: notifications,
+      prefs: prefs,
+    );
+    final enabled = planner.eveningEnabled;
+    final timeLabel = enabled ? await planner.eveningReminderTimeLabel() : null;
+    if (mounted) {
+      setState(() {
+        _reminderEnabled = enabled;
+        _reminderTimeLabel = timeLabel;
       });
     }
   }
@@ -69,6 +94,9 @@ class _TodayScreenState extends State<TodayScreen> {
                     week: _week,
                     segments: _segments,
                     repository: widget.repository,
+                    reminderEnabled: _reminderEnabled,
+                    reminderTimeLabel: _reminderTimeLabel,
+                    onOpenSettings: widget.onOpenSettings,
                   ),
       ),
     );
@@ -119,18 +147,28 @@ String _awakeningsLabel(int count) {
   return count == 1 ? 'התעוררות אחת' : '$count התעוררויות';
 }
 
+String _segmentsLabel(int count) {
+  return count <= 1 ? AppStrings.todaySegmentOne : '$count קטעי שינה';
+}
+
 class _TodayContent extends StatelessWidget {
   const _TodayContent({
     required this.night,
     required this.week,
     required this.segments,
     required this.repository,
+    required this.reminderEnabled,
+    required this.reminderTimeLabel,
+    required this.onOpenSettings,
   });
 
   final Night night;
   final List<Night> week;
   final List<NightSegment> segments;
   final NightRepository repository;
+  final bool reminderEnabled;
+  final String? reminderTimeLabel;
+  final VoidCallback? onOpenSettings;
 
   @override
   Widget build(BuildContext context) {
@@ -157,7 +195,7 @@ class _TodayContent extends StatelessWidget {
           const SizedBox(height: AppSpacing.xxl),
           _WeekStrip(nights: week),
           const SizedBox(height: AppSpacing.xxl),
-          _LastNightCard(night: night, segments: segments, repository: repository),
+          _NightOpenRow(night: night, segments: segments, repository: repository),
           const SizedBox(height: AppSpacing.sm),
           Text(
             AppStrings.todayDragHint,
@@ -165,14 +203,21 @@ class _TodayContent extends StatelessWidget {
                   color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
                 ),
           ),
+          const SizedBox(height: AppSpacing.xxl),
+          _WeekSummaryCard(
+            week: week,
+            reminderEnabled: reminderEnabled,
+            reminderTimeLabel: reminderTimeLabel,
+            onOpenSettings: onOpenSettings,
+          ),
         ],
       ),
     );
   }
 }
 
-class _LastNightCard extends StatelessWidget {
-  const _LastNightCard({required this.night, required this.segments, required this.repository});
+class _NightOpenRow extends StatelessWidget {
+  const _NightOpenRow({required this.night, required this.segments, required this.repository});
 
   final Night night;
   final List<NightSegment> segments;
@@ -185,7 +230,9 @@ class _LastNightCard extends StatelessWidget {
         : AppColorsLight.cardBorder;
     final textTheme = Theme.of(context).textTheme;
     final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6);
-    final isSplit = segments.length > 1;
+    final subtitle = night.corrected
+        ? '${_segmentsLabel(segments.length)} · ${AppStrings.todayCorrected}'
+        : _segmentsLabel(segments.length);
 
     return InkWell(
       borderRadius: BorderRadius.circular(AppRadii.card),
@@ -203,32 +250,134 @@ class _LastNightCard extends StatelessWidget {
           border: Border.all(color: cardBorder, width: 1),
           borderRadius: BorderRadius.circular(AppRadii.card),
         ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: Row(
           children: [
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Text(AppStrings.todayLastNightTitle, style: textTheme.titleMedium),
-                Text(_formatHoursMinutes(night.duration), style: textTheme.titleMedium),
-              ],
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(AppStrings.todayLastNightTitle, style: textTheme.titleMedium),
+                  const SizedBox(height: AppSpacing.xs),
+                  Text(subtitle, style: textTheme.bodyMedium?.copyWith(color: muted)),
+                ],
+              ),
             ),
-            const SizedBox(height: AppSpacing.sm),
-            Text(
-              '${_formatTime(night.startUtc)} עד ${_formatTime(night.endUtc)} · ${_awakeningsLabel(night.awakenings)}',
-              style: textTheme.bodyMedium?.copyWith(color: muted),
-            ),
-            if (isSplit) ...[
-              const SizedBox(height: AppSpacing.sm),
-              for (final segment in segments)
-                Text(
-                  '${_formatTime(segment.startUtc)} עד ${_formatTime(segment.endUtc)}',
-                  style: textTheme.bodySmall?.copyWith(color: muted),
-                ),
-            ],
+            Icon(Icons.chevron_left, color: muted),
           ],
         ),
       ),
+    );
+  }
+}
+
+class _WeekSummaryCard extends StatelessWidget {
+  const _WeekSummaryCard({
+    required this.week,
+    required this.reminderEnabled,
+    required this.reminderTimeLabel,
+    required this.onOpenSettings,
+  });
+
+  final List<Night> week;
+  final bool reminderEnabled;
+  final String? reminderTimeLabel;
+  final VoidCallback? onOpenSettings;
+
+  @override
+  Widget build(BuildContext context) {
+    final cardBorder = Theme.of(context).brightness == Brightness.dark
+        ? AppColorsDark.cardBorder
+        : AppColorsLight.cardBorder;
+    final textTheme = Theme.of(context).textTheme;
+    final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6);
+
+    String avgBedtime = '–';
+    String avgDuration = '–';
+    String avgAwakenings = '–';
+    if (week.isNotEmpty) {
+      final bedtimeMinutes = week.map((n) {
+        final local = n.startUtc.toLocal();
+        return local.hour * 60 + local.minute;
+      }).reduce((a, b) => a + b) / week.length;
+      final bedtime = Duration(minutes: bedtimeMinutes.round());
+      avgBedtime = '${_twoDigits(bedtime.inHours)}:${_twoDigits(bedtime.inMinutes.remainder(60))}';
+
+      final durationMinutes =
+          week.map((n) => n.duration.inMinutes).reduce((a, b) => a + b) / week.length;
+      avgDuration = _formatHoursMinutes(Duration(minutes: durationMinutes.round()));
+
+      final awakenings = week.map((n) => n.awakenings).reduce((a, b) => a + b) / week.length;
+      avgAwakenings = awakenings.toStringAsFixed(1);
+    }
+
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(AppSpacing.lg),
+      decoration: BoxDecoration(
+        border: Border.all(color: cardBorder, width: 1),
+        borderRadius: BorderRadius.circular(AppRadii.card),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(AppStrings.todayWeekTitle, style: textTheme.titleMedium),
+          const SizedBox(height: AppSpacing.md),
+          if (reminderEnabled && reminderTimeLabel != null) ...[
+            Row(
+              children: [
+                Icon(Icons.notifications_outlined, size: 18, color: muted),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(child: Text(reminderTimeLabel!, style: textTheme.bodyMedium?.copyWith(color: muted))),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.md),
+          ] else ...[
+            InkWell(
+              onTap: onOpenSettings,
+              child: Row(
+                children: [
+                  Icon(Icons.notifications_off_outlined, size: 18, color: muted),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: Text(AppStrings.todayReminderOff, style: textTheme.bodyMedium?.copyWith(color: muted)),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: AppSpacing.md),
+          ],
+          Row(
+            children: [
+              Expanded(child: _StatColumn(label: AppStrings.todayAvgBedtime, value: avgBedtime)),
+              Expanded(child: _StatColumn(label: AppStrings.todayAvgDuration, value: avgDuration)),
+              Expanded(child: _StatColumn(label: AppStrings.todayAvgAwakenings, value: avgAwakenings)),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StatColumn extends StatelessWidget {
+  const _StatColumn({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6);
+    return Column(
+      children: [
+        Text(value, style: Theme.of(context).textTheme.titleMedium),
+        const SizedBox(height: AppSpacing.xs),
+        Text(
+          label,
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(color: muted),
+        ),
+      ],
     );
   }
 }
