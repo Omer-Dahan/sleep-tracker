@@ -232,9 +232,16 @@ class _NightScreenState extends State<NightScreen> {
       body: SafeArea(
         child: _loading
             ? const Center(child: CircularProgressIndicator())
-            : SingleChildScrollView(
-                padding: const EdgeInsets.all(AppSpacing.xl),
-                child: Column(
+            : LayoutBuilder(
+                builder: (context, constraints) {
+                  return SingleChildScrollView(
+                    padding: const EdgeInsets.all(AppSpacing.xl),
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(
+                        minHeight: constraints.maxHeight - AppSpacing.xl * 2,
+                      ),
+                      child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Text(
@@ -250,6 +257,7 @@ class _NightScreenState extends State<NightScreen> {
                     ),
                     const SizedBox(height: AppSpacing.xl),
                     Container(
+                      constraints: const BoxConstraints(minHeight: 420),
                       padding: const EdgeInsets.all(AppSpacing.lg),
                       decoration: BoxDecoration(
                         border: Border.all(color: cardBorder, width: 1),
@@ -331,7 +339,10 @@ class _NightScreenState extends State<NightScreen> {
                       ),
                     ),
                   ],
-                ),
+                      ),
+                    ),
+                  );
+                },
               ),
       ),
     );
