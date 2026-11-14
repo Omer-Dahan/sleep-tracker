@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../data/night_repository.dart';
 import '../strings.dart';
 import '../theme/tokens.dart';
+import 'night_screen.dart';
 
 enum _Range { week, month }
 
@@ -57,6 +58,7 @@ class _ChartsScreenState extends State<ChartsScreen> {
                 : _ChartsContent(
                     nights: _visibleNights,
                     range: _range,
+                    repository: widget.repository,
                     onRangeChanged: (range) => setState(() => _range = range),
                   ),
       ),
@@ -92,10 +94,16 @@ class _EmptyState extends StatelessWidget {
 }
 
 class _ChartsContent extends StatelessWidget {
-  const _ChartsContent({required this.nights, required this.range, required this.onRangeChanged});
+  const _ChartsContent({
+    required this.nights,
+    required this.range,
+    required this.repository,
+    required this.onRangeChanged,
+  });
 
   final List<Night> nights;
   final _Range range;
+  final NightRepository repository;
   final ValueChanged<_Range> onRangeChanged;
 
   static String _twoDigits(int value) => value.toString().padLeft(2, '0');
@@ -131,7 +139,7 @@ class _ChartsContent extends StatelessWidget {
           const SizedBox(height: AppSpacing.xxl),
           Text(AppStrings.chartsPerNight, style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: AppSpacing.lg),
-          SizedBox(height: 160, child: _DurationBarChart(nights: nights, range: range)),
+          SizedBox(height: 160, child: _DurationBarChart(nights: nights, range: range, repository: repository)),
           const SizedBox(height: AppSpacing.xxl),
           Text(AppStrings.chartsBedtimeVsDuration, style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: AppSpacing.lg),
@@ -143,10 +151,11 @@ class _ChartsContent extends StatelessWidget {
 }
 
 class _DurationBarChart extends StatelessWidget {
-  const _DurationBarChart({required this.nights, required this.range});
+  const _DurationBarChart({required this.nights, required this.range, required this.repository});
 
   final List<Night> nights;
   final _Range range;
+  final NightRepository repository;
 
   static const _weekdayLabels = ['א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ש'];
 
@@ -162,30 +171,42 @@ class _DurationBarChart extends StatelessWidget {
       days,
       (i) => DateTime(today.year, today.month, today.day).subtract(Duration(days: days - 1 - i)),
     );
-    final hoursByDay = dates.map((day) {
-      final night = nights.where((n) {
+    final nightsByDay = dates.map((day) {
+      return nights.where((n) {
         final start = n.startUtc.toLocal();
         return start.year == day.year && start.month == day.month && start.day == day.day;
       }).firstOrNull;
-      return night != null ? night.duration.inMinutes / 60 : null;
     }).toList();
+    final hoursByDay = nightsByDay.map((n) => n != null ? n.duration.inMinutes / 60 : null).toList();
 
     final maxHours = hoursByDay.whereType<double>().fold<double>(1, (max, h) => h > max ? h : max);
 
     return LayoutBuilder(
       builder: (context, constraints) {
-        return CustomPaint(
-          size: Size(constraints.maxWidth, constraints.maxHeight),
-          painter: _BarChartPainter(
-            values: hoursByDay,
-            maxValue: maxHours,
-            barColor: barColor,
-            gridColor: gridColor,
-            labelStyle: Theme.of(context).textTheme.bodySmall?.copyWith(color: colorScheme.onSurface.withValues(alpha: 0.6)) ??
-                const TextStyle(),
-            labelFor: range == _Range.week
-                ? (i) => _weekdayLabels[dates[i].weekday % 7]
-                : (i) => dates[i].day % 5 == 0 ? '${dates[i].day}' : '',
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapUp: (details) {
+            final slotWidth = constraints.maxWidth / nightsByDay.length;
+            final index = (details.localPosition.dx / slotWidth).floor().clamp(0, nightsByDay.length - 1);
+            final night = nightsByDay[index];
+            if (night == null) return;
+            Navigator.of(context).push(
+              MaterialPageRoute(builder: (_) => NightScreen(night: night, repository: repository)),
+            );
+          },
+          child: CustomPaint(
+            size: Size(constraints.maxWidth, constraints.maxHeight),
+            painter: _BarChartPainter(
+              values: hoursByDay,
+              maxValue: maxHours,
+              barColor: barColor,
+              gridColor: gridColor,
+              labelStyle: Theme.of(context).textTheme.bodySmall?.copyWith(color: colorScheme.onSurface.withValues(alpha: 0.6)) ??
+                  const TextStyle(),
+              labelFor: range == _Range.week
+                  ? (i) => _weekdayLabels[dates[i].weekday % 7]
+                  : (i) => dates[i].day % 5 == 0 ? '${dates[i].day}' : '',
+            ),
           ),
         );
       },

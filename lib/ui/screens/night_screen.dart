@@ -206,7 +206,7 @@ class _NightScreenState extends State<NightScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('פרטי לילה')),
+      appBar: AppBar(title: Text(_nightHeaderLabel(widget.night.startUtc))),
       body: SafeArea(
         child: _loading
             ? const Center(child: CircularProgressIndicator())
@@ -270,6 +270,22 @@ String _twoDigits(int value) => value.toString().padLeft(2, '0');
 String _formatTime(DateTime utc) {
   final local = utc.toLocal();
   return '${_twoDigits(local.hour)}:${_twoDigits(local.minute)}';
+}
+
+/// Hebrew weekday names, indexed by [DateTime.weekday] (1 = Monday .. 7 = Sunday).
+const _hebrewWeekdayNames = ['שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת', 'ראשון'];
+
+const _hebrewMonthNames = [
+  'ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר',
+];
+
+/// e.g. "ליל שבת, 14 בנובמבר" for a night starting Friday evening — the
+/// Jewish day name is that of the day the night leads into, not the day it starts.
+String _nightHeaderLabel(DateTime utc) {
+  final local = utc.toLocal();
+  final nextDayName = _hebrewWeekdayNames[local.weekday % 7];
+  final monthName = _hebrewMonthNames[local.month - 1];
+  return 'ליל $nextDayName, ${local.day} ב$monthName';
 }
 
 class _Timeline extends StatelessWidget {
