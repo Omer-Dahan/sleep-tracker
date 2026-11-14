@@ -8,6 +8,10 @@ class AppStrings {
 
   static const todayTitle = 'היום';
   static const todayPlaceholder = 'אין עדיין נתוני שינה';
+  static const todaySleepDuration = 'משך שינה';
+  static const todayBedtime = 'שעת שכיבה';
+  static const todayWakeTime = 'שעת יקיצה';
+  static const todayAwakenings = 'יקיצות';
 
   static const chartsTitle = 'גרפים';
   static const chartsPlaceholder = 'אין עדיין נתונים להצגה';

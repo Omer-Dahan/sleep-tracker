@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'core/usage_source.dart';
+import 'data/night_repository.dart';
 import 'ui/screens/charts_screen.dart';
 import 'ui/screens/permission_screen.dart';
 import 'ui/screens/settings_screen.dart';
@@ -10,9 +11,12 @@ import 'ui/strings.dart';
 import 'ui/theme/app_theme.dart';
 
 class SheketApp extends StatelessWidget {
-  SheketApp({super.key, UsageSource? usageSource}) : usageSource = usageSource ?? PlatformUsageSource();
+  SheketApp({super.key, UsageSource? usageSource, NightRepository? nightRepository})
+      : usageSource = usageSource ?? PlatformUsageSource(),
+        nightRepository = nightRepository ?? SqfliteNightRepository();
 
   final UsageSource usageSource;
+  final NightRepository nightRepository;
 
   @override
   Widget build(BuildContext context) {
@@ -36,14 +40,17 @@ class SheketApp extends StatelessWidget {
       },
       home: UsagePermissionGate(
         usageSource: usageSource,
-        child: const _NavShell(),
+        child: _NavShell(usageSource: usageSource, nightRepository: nightRepository),
       ),
     );
   }
 }
 
 class _NavShell extends StatefulWidget {
-  const _NavShell();
+  const _NavShell({required this.usageSource, required this.nightRepository});
+
+  final UsageSource usageSource;
+  final NightRepository nightRepository;
 
   @override
   State<_NavShell> createState() => _NavShellState();
@@ -52,16 +59,21 @@ class _NavShell extends StatefulWidget {
 class _NavShellState extends State<_NavShell> {
   int _index = 0;
 
-  static const _screens = [
-    TodayScreen(),
-    ChartsScreen(),
-    SettingsScreen(),
-  ];
+  @override
+  void initState() {
+    super.initState();
+    widget.nightRepository.syncFromUsageSource(widget.usageSource);
+  }
 
   @override
   Widget build(BuildContext context) {
+    final screens = [
+      TodayScreen(repository: widget.nightRepository),
+      const ChartsScreen(),
+      const SettingsScreen(),
+    ];
     return Scaffold(
-      body: IndexedStack(index: _index, children: _screens),
+      body: IndexedStack(index: _index, children: screens),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
         onDestinationSelected: (value) => setState(() => _index = value),
