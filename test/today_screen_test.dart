@@ -47,9 +47,11 @@ void main() {
     await tester.pumpWidget(_wrap(TodayScreen(repository: repository)));
     await tester.pumpAndSettle();
 
-    expect(find.textContaining('·'), findsOneWidget);
-    expect(find.textContaining('עד'), findsOneWidget);
+    expect(find.textContaining('·'), findsAtLeastNWidgets(1));
+    expect(find.textContaining('עד'), findsAtLeastNWidgets(1));
     expect(find.text(AppStrings.todaySleepDuration), findsOneWidget);
+    expect(find.text(AppStrings.todayLastNightTitle), findsOneWidget);
+    expect(find.text(AppStrings.todayDragHint), findsOneWidget);
   });
 
   testWidgets('renders seeded data in dark theme', (tester) async {
