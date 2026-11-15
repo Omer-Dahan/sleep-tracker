@@ -27,26 +27,31 @@ class CorrectionTracker {
   /// Records a correction of [delta] for [handle] ('start' or 'end'). If
   /// this completes a run of [maxHistory] corrections that all point the
   /// same direction and stay within [similarWindow] of each other, their
-  /// average is folded into a stored offset, which is returned so the
-  /// caller can apply it immediately; otherwise returns [Duration.zero].
+  /// average is folded into a stored offset, which is returned for future
+  /// predictions; otherwise returns [Duration.zero].
   Future<Duration> recordCorrection(String handle, Duration delta) async {
     if (delta == Duration.zero) return Duration.zero;
 
     final historyKey = _historyKey(handle);
     final history = _prefs.getStringList(historyKey) ?? <String>[];
     final updated = [...history, delta.inMinutes.toString()];
-    final trimmed =
-        updated.length > maxHistory ? updated.sublist(updated.length - maxHistory) : updated;
+    final trimmed = updated.length > maxHistory
+        ? updated.sublist(updated.length - maxHistory)
+        : updated;
     await _prefs.setStringList(historyKey, trimmed);
 
     if (trimmed.length < maxHistory) return Duration.zero;
 
     final values = trimmed.map(int.parse).toList();
-    final sameDirection = values.first != 0 && values.every((v) => v.sign == values.first.sign);
+    final sameDirection =
+        values.first != 0 && values.every((v) => v.sign == values.first.sign);
     final spreadMinutes = values.reduce(math.max) - values.reduce(math.min);
-    if (!sameDirection || spreadMinutes > similarWindow.inMinutes) return Duration.zero;
+    if (!sameDirection || spreadMinutes > similarWindow.inMinutes) {
+      return Duration.zero;
+    }
 
-    final averageMinutes = (values.reduce((a, b) => a + b) / values.length).round();
+    final averageMinutes = (values.reduce((a, b) => a + b) / values.length)
+        .round();
     final newOffset = currentOffset(handle) + Duration(minutes: averageMinutes);
     await _prefs.setInt(_offsetKey(handle), newOffset.inMinutes);
     await _prefs.remove(historyKey);
@@ -96,7 +101,9 @@ class _NightScreenState extends State<NightScreen> {
 
   Future<void> _load() async {
     final id = widget.night.id;
-    final segments = id == null ? const <NightSegment>[] : await widget.repository.segmentsForNight(id);
+    final segments = id == null
+        ? const <NightSegment>[]
+        : await widget.repository.segmentsForNight(id);
     if (mounted) {
       setState(() {
         _segments = segments;
@@ -116,14 +123,18 @@ class _NightScreenState extends State<NightScreen> {
 
   DateTime _timeAtFraction(double fraction) {
     final clamped = fraction.clamp(0.0, 1.0);
-    return _rangeStart.add(Duration(milliseconds: (_rangeTotal.inMilliseconds * clamped).round()));
+    return _rangeStart.add(
+      Duration(milliseconds: (_rangeTotal.inMilliseconds * clamped).round()),
+    );
   }
 
   void _dragStart(double deltaFraction) {
     setState(() {
       final candidate = _timeAtFraction(_fractionOf(_start) + deltaFraction);
       final latest = _end.subtract(_minSelection);
-      _start = candidate.isAfter(latest) ? latest : (candidate.isBefore(_rangeStart) ? _rangeStart : candidate);
+      _start = candidate.isAfter(latest)
+          ? latest
+          : (candidate.isBefore(_rangeStart) ? _rangeStart : candidate);
     });
   }
 
@@ -131,21 +142,29 @@ class _NightScreenState extends State<NightScreen> {
     setState(() {
       final candidate = _timeAtFraction(_fractionOf(_end) + deltaFraction);
       final earliest = _start.add(_minSelection);
-      _end = candidate.isBefore(earliest) ? earliest : (candidate.isAfter(_rangeEnd) ? _rangeEnd : candidate);
+      _end = candidate.isBefore(earliest)
+          ? earliest
+          : (candidate.isAfter(_rangeEnd) ? _rangeEnd : candidate);
     });
   }
 
   void _markNotAsleep(NightSegment onBlock) {
     setState(() {
-      final midpoint = onBlock.startUtc.add(onBlock.endUtc.difference(onBlock.startUtc) ~/ 2);
+      final midpoint = onBlock.startUtc.add(
+        onBlock.endUtc.difference(onBlock.startUtc) ~/ 2,
+      );
       final distanceToStart = midpoint.difference(_start).abs();
       final distanceToEnd = midpoint.difference(_end).abs();
       if (distanceToStart <= distanceToEnd) {
         final candidate = onBlock.endUtc;
-        _start = candidate.isAfter(_end.subtract(_minSelection)) ? _end.subtract(_minSelection) : candidate;
+        _start = candidate.isAfter(_end.subtract(_minSelection))
+            ? _end.subtract(_minSelection)
+            : candidate;
       } else {
         final candidate = onBlock.startUtc;
-        _end = candidate.isBefore(_start.add(_minSelection)) ? _start.add(_minSelection) : candidate;
+        _end = candidate.isBefore(_start.add(_minSelection))
+            ? _start.add(_minSelection)
+            : candidate;
       }
     });
   }
@@ -155,7 +174,9 @@ class _NightScreenState extends State<NightScreen> {
   List<DateTime> get _awakeningMarks {
     final marks = <DateTime>[];
     for (final block in _screenOnBlocks) {
-      final overlapStart = block.startUtc.isAfter(_start) ? block.startUtc : _start;
+      final overlapStart = block.startUtc.isAfter(_start)
+          ? block.startUtc
+          : _start;
       final overlapEnd = block.endUtc.isBefore(_end) ? block.endUtc : _end;
       if (overlapStart.isBefore(overlapEnd)) {
         marks.add(overlapStart.add(overlapEnd.difference(overlapStart) ~/ 2));
@@ -165,7 +186,8 @@ class _NightScreenState extends State<NightScreen> {
   }
 
   List<NightSegment> get _screenOnBlocks {
-    final sorted = [..._segments]..sort((a, b) => a.startUtc.compareTo(b.startUtc));
+    final sorted = [..._segments]
+      ..sort((a, b) => a.startUtc.compareTo(b.startUtc));
     final blocks = <NightSegment>[];
     var cursor = _rangeStart;
     for (final segment in sorted) {
@@ -189,25 +211,27 @@ class _NightScreenState extends State<NightScreen> {
     final prefs = await SharedPreferences.getInstance();
     final tracker = CorrectionTracker(prefs);
 
-    var finalStart = _start;
-    var finalEnd = _end;
+    final finalStart = _start;
+    final finalEnd = _end;
+    if (!finalStart.isBefore(finalEnd)) {
+      setState(() => _saving = false);
+      return;
+    }
 
     final startDelta = _start.difference(_originalStart);
-    final shiftFromStart = await tracker.recordCorrection('start', startDelta);
-    if (shiftFromStart != Duration.zero) finalStart = finalStart.add(shiftFromStart);
-
+    await tracker.recordCorrection('start', startDelta);
     final endDelta = _end.difference(_originalEnd);
-    final shiftFromEnd = await tracker.recordCorrection('end', endDelta);
-    if (shiftFromEnd != Duration.zero) finalEnd = finalEnd.add(shiftFromEnd);
+    await tracker.recordCorrection('end', endDelta);
 
     final corrected = startDelta != Duration.zero || endDelta != Duration.zero;
 
     await widget.repository.upsertNight(
+      nightId: widget.night.id!,
       start: finalStart,
       end: finalEnd,
       awakenings: widget.night.awakenings,
       segments: _segments,
-      corrected: corrected,
+      corrected: widget.night.corrected || corrected,
     );
 
     if (!mounted) return;
@@ -224,7 +248,8 @@ class _NightScreenState extends State<NightScreen> {
     final cardBorder = Theme.of(context).brightness == Brightness.dark
         ? AppColorsDark.cardBorder
         : AppColorsLight.cardBorder;
-    final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6);
+    final muted = Theme.of(context).colorScheme.onSurface
+        .withValues(alpha: 0.6);
     final unchanged = _start == _originalStart && _end == _originalEnd;
 
     return Scaffold(
@@ -241,103 +266,126 @@ class _NightScreenState extends State<NightScreen> {
                         minHeight: constraints.maxHeight - AppSpacing.xl * 2,
                       ),
                       child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Text(
-                      '${_formatTime(_start)} עד ${_formatTime(_end)}',
-                      style: Theme.of(context).textTheme.titleLarge,
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: AppSpacing.sm),
-                    Text(
-                      '${_formatHoursMinutes(_end.difference(_start))} · ${_awakeningsLabel(widget.night.awakenings)}',
-                      style: Theme.of(context).textTheme.bodyLarge?.copyWith(color: muted),
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: AppSpacing.xl),
-                    Container(
-                      padding: const EdgeInsets.all(AppSpacing.lg),
-                      decoration: BoxDecoration(
-                        border: Border.all(color: cardBorder, width: 1),
-                        borderRadius: BorderRadius.circular(AppRadii.card),
-                      ),
-                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
-                          _Timeline(
-                            rangeStart: _rangeStart,
-                            rangeEnd: _rangeEnd,
-                            start: _start,
-                            end: _end,
-                            screenOnBlocks: _screenOnBlocks,
-                            awakeningMarks: _awakeningMarks,
-                            draggingStart: _draggingStart,
-                            draggingEnd: _draggingEnd,
-                            fractionOf: _fractionOf,
-                            onDragStart: _dragStart,
-                            onDragEnd: _dragEnd,
-                            onDragStartBegin: () => setState(() => _draggingStart = true),
-                            onDragStartEnd: () => setState(() => _draggingStart = false),
-                            onDragEndBegin: () => setState(() => _draggingEnd = true),
-                            onDragEndEnd: () => setState(() => _draggingEnd = false),
-                            onTapScreenOnBlock: _markNotAsleep,
+                          Text(
+                            '${_formatTime(_start)} עד ${_formatTime(_end)}',
+                            style: Theme.of(context).textTheme.titleLarge,
+                            textAlign: TextAlign.center,
                           ),
                           const SizedBox(height: AppSpacing.sm),
-                          _HourTicks(
-                            rangeStart: _rangeStart,
-                            rangeEnd: _rangeEnd,
-                            fractionOf: _fractionOf,
+                          Text(
+                            '${_formatHoursMinutes(_end.difference(_start))} · ${_awakeningsLabel(widget.night.awakenings)}',
+                            style: Theme.of(context).textTheme.bodyLarge
+                                ?.copyWith(color: muted),
+                            textAlign: TextAlign.center,
                           ),
-                          const SizedBox(height: AppSpacing.lg),
-                          const _Legend(),
-                          const SizedBox(height: AppSpacing.lg),
-                          Divider(color: cardBorder, height: 1),
-                          const SizedBox(height: AppSpacing.lg),
-                          OutlinedButton(
-                            onPressed:
-                                _saving ? null : () => _markNotAsleep(NightSegment(startUtc: _start, endUtc: _end)),
-                            child: const Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(Icons.bedtime_outlined, size: 18),
-                                SizedBox(width: AppSpacing.sm),
-                                Text('לא ישנתי אז'),
-                              ],
+                          const SizedBox(height: AppSpacing.xl),
+                          Container(
+                            padding: const EdgeInsets.all(AppSpacing.lg),
+                            decoration: BoxDecoration(
+                              border: Border.all(color: cardBorder, width: 1),
+                              borderRadius: BorderRadius.circular(
+                                AppRadii.card,
+                              ),
                             ),
-                          ),
-                          const SizedBox(height: AppSpacing.md),
-                          FilledButton(
-                            onPressed: (_saving || unchanged) ? null : _save,
-                            child: _saving
-                                ? const SizedBox(
-                                    height: 18,
-                                    width: 18,
-                                    child: CircularProgressIndicator(strokeWidth: 2),
-                                  )
-                                : const Row(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                _Timeline(
+                                  rangeStart: _rangeStart,
+                                  rangeEnd: _rangeEnd,
+                                  start: _start,
+                                  end: _end,
+                                  screenOnBlocks: _screenOnBlocks,
+                                  awakeningMarks: _awakeningMarks,
+                                  draggingStart: _draggingStart,
+                                  draggingEnd: _draggingEnd,
+                                  fractionOf: _fractionOf,
+                                  onDragStart: _dragStart,
+                                  onDragEnd: _dragEnd,
+                                  onDragStartBegin: () =>
+                                      setState(() => _draggingStart = true),
+                                  onDragStartEnd: () =>
+                                      setState(() => _draggingStart = false),
+                                  onDragEndBegin: () =>
+                                      setState(() => _draggingEnd = true),
+                                  onDragEndEnd: () =>
+                                      setState(() => _draggingEnd = false),
+                                  onTapScreenOnBlock: _markNotAsleep,
+                                ),
+                                const SizedBox(height: AppSpacing.sm),
+                                _HourTicks(
+                                  rangeStart: _rangeStart,
+                                  rangeEnd: _rangeEnd,
+                                  fractionOf: _fractionOf,
+                                ),
+                                const SizedBox(height: AppSpacing.lg),
+                                const _Legend(),
+                                const SizedBox(height: AppSpacing.lg),
+                                Divider(color: cardBorder, height: 1),
+                                const SizedBox(height: AppSpacing.lg),
+                                OutlinedButton(
+                                  onPressed: _saving
+                                      ? null
+                                      : () => _markNotAsleep(
+                                          NightSegment(
+                                            startUtc: _start,
+                                            endUtc: _end,
+                                          ),
+                                        ),
+                                  child: const Row(
                                     mainAxisAlignment: MainAxisAlignment.center,
                                     mainAxisSize: MainAxisSize.min,
                                     children: [
-                                      Icon(Icons.check_circle_outline, size: 18),
+                                      Icon(Icons.bedtime_outlined, size: 18),
                                       SizedBox(width: AppSpacing.sm),
-                                      Text('שמירת תיקון'),
+                                      Text('לא ישנתי אז'),
                                     ],
                                   ),
-                          ),
-                          if (_savedMessage != null) ...[
-                            const SizedBox(height: AppSpacing.md),
-                            Text(
-                              _savedMessage!,
-                              textAlign: TextAlign.center,
-                              style: Theme.of(context).textTheme.bodyMedium,
+                                ),
+                                const SizedBox(height: AppSpacing.md),
+                                FilledButton(
+                                  onPressed: (_saving || unchanged)
+                                      ? null
+                                      : _save,
+                                  child: _saving
+                                      ? const SizedBox(
+                                          height: 18,
+                                          width: 18,
+                                          child: CircularProgressIndicator(
+                                            strokeWidth: 2,
+                                          ),
+                                        )
+                                      : const Row(
+                                          mainAxisAlignment:
+                                              MainAxisAlignment.center,
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Icon(
+                                              Icons.check_circle_outline,
+                                              size: 18,
+                                            ),
+                                            SizedBox(width: AppSpacing.sm),
+                                            Text('שמירת תיקון'),
+                                          ],
+                                        ),
+                                ),
+                                if (_savedMessage != null) ...[
+                                  const SizedBox(height: AppSpacing.md),
+                                  Text(
+                                    _savedMessage!,
+                                    textAlign: TextAlign.center,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .bodyMedium,
+                                  ),
+                                ],
+                              ],
                             ),
-                          ],
+                          ),
                         ],
-                      ),
-                    ),
-                  ],
                       ),
                     ),
                   );
@@ -369,7 +417,12 @@ String _awakeningsLabel(int count) {
 List<DateTime> _hourTicks(DateTime rangeStart, DateTime rangeEnd) {
   final localStart = rangeStart.toLocal();
   final localEnd = rangeEnd.toLocal();
-  var tick = DateTime(localStart.year, localStart.month, localStart.day, localStart.hour - localStart.hour % 2);
+  var tick = DateTime(
+    localStart.year,
+    localStart.month,
+    localStart.day,
+    localStart.hour - localStart.hour % 2,
+  );
   if (tick.isBefore(localStart)) tick = tick.add(const Duration(hours: 2));
   final ticks = <DateTime>[];
   while (!tick.isAfter(localEnd)) {
@@ -380,10 +433,29 @@ List<DateTime> _hourTicks(DateTime rangeStart, DateTime rangeEnd) {
 }
 
 /// Hebrew weekday names, indexed by [DateTime.weekday] (1 = Monday .. 7 = Sunday).
-const _hebrewWeekdayNames = ['שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת', 'ראשון'];
+const _hebrewWeekdayNames = [
+  'שני',
+  'שלישי',
+  'רביעי',
+  'חמישי',
+  'שישי',
+  'שבת',
+  'ראשון',
+];
 
 const _hebrewMonthNames = [
-  'ינואר', 'פברואר', 'מרץ', 'אפריל', 'מאי', 'יוני', 'יולי', 'אוגוסט', 'ספטמבר', 'אוקטובר', 'נובמבר', 'דצמבר',
+  'ינואר',
+  'פברואר',
+  'מרץ',
+  'אפריל',
+  'מאי',
+  'יוני',
+  'יולי',
+  'אוגוסט',
+  'ספטמבר',
+  'אוקטובר',
+  'נובמבר',
+  'דצמבר',
 ];
 
 /// e.g. "ליל שבת, 14 בנובמבר" for a night starting Friday evening — the
@@ -456,7 +528,9 @@ class _Timeline extends StatelessWidget {
                 child: CustomPaint(
                   painter: _TimelinePainter(
                     screenOnFractions: screenOnBlocks
-                        .map((b) => (fractionOf(b.startUtc), fractionOf(b.endUtc)))
+                        .map(
+                          (b) => (fractionOf(b.startUtc), fractionOf(b.endUtc)),
+                        )
                         .toList(),
                     awakeningFractions: awakeningMarks.map(fractionOf).toList(),
                     selectionStartFraction: fractionOf(start),
@@ -469,7 +543,11 @@ class _Timeline extends StatelessWidget {
                   top: AppSpacing.md + _labelHeight,
                   height: _trackHeight,
                   left: fractionOf(block.startUtc) * width,
-                  width: math.max(1.0, (fractionOf(block.endUtc) - fractionOf(block.startUtc)) * width),
+                  width: math.max(
+                    1.0,
+                    (fractionOf(block.endUtc) - fractionOf(block.startUtc)) *
+                        width,
+                  ),
                   child: GestureDetector(
                     behavior: HitTestBehavior.translucent,
                     onTap: () => onTapScreenOnBlock(block),
@@ -491,7 +569,10 @@ class _Timeline extends StatelessWidget {
                 ),
               Positioned(
                 top: _labelHeight,
-                left: (startX - _handleWidth / 2).clamp(0.0, width - _handleWidth),
+                left: (startX - _handleWidth / 2).clamp(
+                  0.0,
+                  width - _handleWidth,
+                ),
                 child: _Handle(
                   onDragStart: onDragStartBegin,
                   onDrag: (dx) => onDragStart(dx / width),
@@ -500,7 +581,10 @@ class _Timeline extends StatelessWidget {
               ),
               Positioned(
                 top: _labelHeight,
-                left: (endX - _handleWidth / 2).clamp(0.0, width - _handleWidth),
+                left: (endX - _handleWidth / 2).clamp(
+                  0.0,
+                  width - _handleWidth,
+                ),
                 child: _Handle(
                   onDragStart: onDragEndBegin,
                   onDrag: (dx) => onDragEnd(dx / width),
@@ -531,7 +615,11 @@ class _HandleLabel extends StatelessWidget {
 }
 
 class _Handle extends StatelessWidget {
-  const _Handle({required this.onDrag, required this.onDragStart, required this.onDragEnd});
+  const _Handle({
+    required this.onDrag,
+    required this.onDragStart,
+    required this.onDragEnd,
+  });
 
   final void Function(double dx) onDrag;
   final VoidCallback onDragStart;
@@ -565,7 +653,11 @@ class _Handle extends StatelessWidget {
 }
 
 class _HourTicks extends StatelessWidget {
-  const _HourTicks({required this.rangeStart, required this.rangeEnd, required this.fractionOf});
+  const _HourTicks({
+    required this.rangeStart,
+    required this.rangeEnd,
+    required this.fractionOf,
+  });
 
   final DateTime rangeStart;
   final DateTime rangeEnd;
@@ -573,7 +665,8 @@ class _HourTicks extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.5);
+    final muted = Theme.of(context).colorScheme.onSurface
+        .withValues(alpha: 0.5);
     final ticks = _hourTicks(rangeStart, rangeEnd);
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -585,12 +678,16 @@ class _HourTicks extends StatelessWidget {
               for (final tick in ticks)
                 Positioned(
                   top: 0,
-                  left: (fractionOf(tick) * width - 16).clamp(0.0, math.max(0.0, width - 32)),
+                  left: (fractionOf(tick) * width - 16).clamp(
+                    0.0,
+                    math.max(0.0, width - 32),
+                  ),
                   width: 32,
                   child: Text(
                     _twoDigits(tick.hour),
                     textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(color: muted),
+                    style: Theme.of(context).textTheme.labelSmall
+                        ?.copyWith(color: muted),
                   ),
                 ),
             ],
@@ -608,7 +705,9 @@ class _Legend extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final pine = isDark ? AppColorsDark.pine : AppColorsLight.pine;
-    final terracotta = isDark ? AppColorsDark.terracotta : AppColorsLight.terracotta;
+    final terracotta = isDark
+        ? AppColorsDark.terracotta
+        : AppColorsLight.terracotta;
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
@@ -628,17 +727,24 @@ class _LegendItem extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.7);
+    final muted = Theme.of(context).colorScheme.onSurface
+        .withValues(alpha: 0.7);
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
           width: 10,
           height: 10,
-          decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(2)),
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(2),
+          ),
         ),
         const SizedBox(width: AppSpacing.sm),
-        Text(label, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: muted)),
+        Text(
+          label,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(color: muted),
+        ),
       ],
     );
   }
@@ -660,12 +766,17 @@ class _TimelinePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final trackRect = Rect.fromLTWH(0, 0, size.width, size.height);
-    final trackRRect = RRect.fromRectAndRadius(trackRect, const Radius.circular(AppRadii.card));
+    final trackRRect = RRect.fromRectAndRadius(
+      trackRect,
+      const Radius.circular(AppRadii.card),
+    );
 
-    final background = Paint()..color = AppColorsLight.cardBorder.withValues(alpha: 0.5);
+    final background = Paint()
+      ..color = AppColorsLight.cardBorder.withValues(alpha: 0.5);
     canvas.drawRRect(trackRRect, background);
 
-    final selectionPaint = Paint()..color = AppColorsLight.pine.withValues(alpha: 0.35);
+    final selectionPaint = Paint()
+      ..color = AppColorsLight.pine.withValues(alpha: 0.35);
     final selectionRect = Rect.fromLTWH(
       selectionStartFraction * size.width,
       0,
@@ -682,7 +793,10 @@ class _TimelinePainter extends CustomPainter {
         math.max(2.0, (endFraction - startFraction) * size.width),
         size.height * 0.4,
       );
-      canvas.drawRRect(RRect.fromRectAndRadius(rect, const Radius.circular(4)), screenOnPaint);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, const Radius.circular(4)),
+        screenOnPaint,
+      );
     }
 
     final awakeningPaint = Paint()..color = AppColorsLight.terracotta;
@@ -693,7 +807,10 @@ class _TimelinePainter extends CustomPainter {
         3.0,
         size.height * 0.6,
       );
-      canvas.drawRRect(RRect.fromRectAndRadius(tickRect, const Radius.circular(1.5)), awakeningPaint);
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(tickRect, const Radius.circular(1.5)),
+        awakeningPaint,
+      );
     }
   }
 

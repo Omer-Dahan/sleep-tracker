@@ -150,6 +150,7 @@ class MainActivity : FlutterActivity() {
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
             val type = when (event.eventType) {
+                UsageEvents.Event.DEVICE_SHUTDOWN -> "DEVICE_SHUTDOWN"
                 UsageEvents.Event.SCREEN_INTERACTIVE -> "SCREEN_INTERACTIVE"
                 UsageEvents.Event.SCREEN_NON_INTERACTIVE -> "SCREEN_NON_INTERACTIVE"
                 UsageEvents.Event.KEYGUARD_SHOWN -> "KEYGUARD_SHOWN"

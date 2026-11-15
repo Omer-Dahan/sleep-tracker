@@ -4,10 +4,17 @@ import 'models.dart';
 /// turned off (SCREEN_OFF) to the moment it was next used for 20 minutes or
 /// more (SCREEN_ON), absorbing any shorter awakenings in between.
 class SleepWindow {
-  const SleepWindow({required this.start, required this.end});
+  const SleepWindow({
+    required this.start,
+    required this.end,
+    this.segments = const [],
+  });
 
   final DateTime start;
   final DateTime end;
+
+  /// The actual screen-off spans, excluding brief screen-on awakenings.
+  final List<SleepWindow> segments;
 
   Duration get duration => end.difference(start);
 
@@ -30,42 +37,66 @@ List<SleepWindow> _rawSegments(List<ScreenEvent> events) {
     ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
 
   final segments = <SleepWindow>[];
+  final screenOff = <SleepWindow>[];
   DateTime? segStart;
   DateTime? segEnd;
+  DateTime? offStart;
+  DateTime? lastScreenOn;
 
+  void closeWindow({bool uncertain = false}) {
+    final end = uncertain ? lastScreenOn : segEnd;
+    if (segStart != null && end != null) {
+      segments.add(
+        SleepWindow(start: segStart!, end: end, segments: List.of(screenOff)),
+      );
+    }
+    screenOff.clear();
+    segStart = null;
+    segEnd = null;
+    offStart = null;
+    lastScreenOn = null;
+  }
+
+  DateTime? previousEvent;
   for (final event in sorted) {
+    final gap = previousEvent == null
+        ? Duration.zero
+        : event.timestamp.difference(previousEvent);
+    if (event.type == ScreenEventType.deviceShutdown ||
+        gap > const Duration(hours: 12)) {
+      // Pending screen-off time across a shutdown or missing history is uncertain.
+      closeWindow(uncertain: true);
+    }
+    previousEvent = event.timestamp;
     switch (event.type) {
       case ScreenEventType.screenNonInteractive:
-        if (segStart == null) {
-          segStart = event.timestamp;
-        } else if (segEnd != null) {
-          final usage = event.timestamp.difference(segEnd);
-          if (usage >= awakeningSplitThreshold) {
-            segments.add(SleepWindow(start: segStart, end: segEnd));
-            segStart = event.timestamp;
-            segEnd = null;
-          }
-          // else: brief awakening, keep accumulating the same segment.
+        if (segEnd != null &&
+            event.timestamp.difference(segEnd!) >= awakeningSplitThreshold) {
+          closeWindow();
         }
+        segStart ??= event.timestamp;
+        offStart ??= event.timestamp;
       case ScreenEventType.screenInteractive:
-        if (segStart != null) {
+        if (segStart != null) lastScreenOn = event.timestamp;
+        if (offStart != null) {
+          screenOff.add(SleepWindow(start: offStart!, end: event.timestamp));
           segEnd = event.timestamp;
+          offStart = null;
         }
+      case ScreenEventType.deviceShutdown:
       case ScreenEventType.keyguardShown:
       case ScreenEventType.keyguardHidden:
         break;
     }
   }
 
-  if (segStart != null && segEnd != null) {
-    segments.add(SleepWindow(start: segStart, end: segEnd));
-  }
+  closeWindow(uncertain: offStart != null);
 
   return segments;
 }
 
 bool _startsInNightWindow(DateTime start) {
-  final hour = start.hour;
+  final hour = start.toLocal().hour;
   return hour >= 20 || hour < 4;
 }
 
@@ -74,7 +105,9 @@ bool _startsInNightWindow(DateTime start) {
 /// time and lasts at least 3 hours. Returns null if no segment qualifies.
 SleepWindow? findSleepWindow(List<ScreenEvent> events) {
   final candidates = _rawSegments(events).where(
-    (segment) => _startsInNightWindow(segment.start) && segment.duration >= _minSleepDuration,
+    (segment) =>
+        _startsInNightWindow(segment.start) &&
+        segment.duration >= _minSleepDuration,
   );
 
   SleepWindow? best;

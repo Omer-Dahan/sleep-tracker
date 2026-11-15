@@ -1,10 +1,12 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'package:sheket/core/models.dart';
+import 'package:sheket/core/sleep_algorithm.dart';
 import 'package:sheket/core/usage_source.dart';
 import 'package:sheket/data/night_repository.dart';
 
@@ -14,6 +16,7 @@ class _FixedUsageSource implements UsageSource {
   _FixedUsageSource(this._events);
 
   final List<ScreenEvent> _events;
+  final queries = <(DateTime, DateTime)>[];
 
   @override
   Future<bool> hasPermission() async => true;
@@ -23,6 +26,7 @@ class _FixedUsageSource implements UsageSource {
 
   @override
   Future<List<ScreenEvent>> queryEvents(DateTime start, DateTime end) async {
+    queries.add((start, end));
     return _events
         .where((e) => !e.timestamp.isBefore(start) && e.timestamp.isBefore(end))
         .toList();
@@ -30,6 +34,7 @@ class _FixedUsageSource implements UsageSource {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
@@ -38,6 +43,7 @@ void main() {
   late String dbPath;
 
   setUp(() async {
+    SharedPreferences.setMockInitialValues({});
     dbPath = p.join(await getDatabasesPath(), 'sheket.db');
     if (await File(dbPath).exists()) {
       await File(dbPath).delete();
@@ -45,60 +51,362 @@ void main() {
   });
 
   tearDown(() async {
+    final db = await openDatabase(dbPath);
+    await db.close();
     if (await File(dbPath).exists()) {
       await File(dbPath).delete();
     }
   });
 
-  test('a corrected night survives a later sync and a fresh repository instance', () async {
+  test(
+    'scan edges stay at local noon across DST and UTC clock inputs',
+    () async {
+      for (final day in [DateTime(2026, 3, 27), DateTime(2026, 10, 25)]) {
+        final source = _FixedUsageSource([]);
+        await InMemoryNightRepository().syncFromUsageSource(
+          source,
+          lookbackDays: 1,
+          now: day.toUtc(),
+        );
+        final expectedStart = DateTime(day.year, day.month, day.day - 1, 12);
+        final expectedEnd = DateTime(day.year, day.month, day.day, 12);
+        expect(source.queries.first, (expectedStart, expectedEnd));
+        expect(source.queries.last, (
+          expectedEnd,
+          DateTime(day.year, day.month, day.day + 1, 12),
+        ));
+        final offsetChange =
+            expectedEnd.timeZoneOffset - expectedStart.timeZoneOffset;
+        expect(
+          expectedEnd.difference(expectedStart),
+          const Duration(hours: 24) - offsetChange,
+        );
+      }
+    },
+  );
+
+  test(
+    'shutdown events and gaps close a synced night at the last screen-on',
+    () async {
+      final day = DateTime(2026, 1, 2);
+      final start = DateTime(2026, 1, 1, 20);
+      final firstOn = DateTime(2026, 1, 2, 0);
+      final lastOn = firstOn.add(const Duration(minutes: 1));
+      for (final shutdown in [true, false]) {
+        final events = [
+          ScreenEvent(
+            type: ScreenEventType.screenNonInteractive,
+            timestamp: start,
+          ),
+          ScreenEvent(
+            type: ScreenEventType.screenInteractive,
+            timestamp: firstOn,
+          ),
+          ScreenEvent(
+            type: ScreenEventType.screenInteractive,
+            timestamp: lastOn,
+          ),
+          ScreenEvent(
+            type: ScreenEventType.screenNonInteractive,
+            timestamp: lastOn.add(const Duration(minutes: 5)),
+          ),
+          if (shutdown)
+            ScreenEvent.fromWire({
+              'type': 'DEVICE_SHUTDOWN',
+              'ts': lastOn.add(const Duration(hours: 1)).millisecondsSinceEpoch,
+            }),
+          ScreenEvent(
+            type: ScreenEventType.screenInteractive,
+            timestamp: lastOn.add(Duration(hours: shutdown ? 7 : 13)),
+          ),
+        ];
+        // The direct algorithm assertion also covers the long gap crossing a scan edge.
+        expect(findSleepWindow(events)!.end, lastOn);
+        final repository = InMemoryNightRepository();
+        await repository.syncFromUsageSource(
+          _FixedUsageSource(events),
+          lookbackDays: 1,
+          now: day,
+        );
+        final night = (await repository.latestNight())!;
+        expect(night.startUtc, start.toUtc());
+        expect(night.endUtc, lastOn.toUtc());
+        final segments = await repository.segmentsForNight(night.id!);
+        expect(segments, hasLength(1));
+        expect(segments.single.endUtc.toUtc(), firstOn.toUtc());
+      }
+    },
+  );
+
+  test('two syncs retain the exact detected screen-off segments', () async {
     final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
-    final bedtime = today.subtract(const Duration(days: 1)).add(const Duration(hours: 23));
-    final wake = today.add(const Duration(hours: 6));
-
+    final start = DateTime(now.year, now.month, now.day - 1, 23);
+    final check = DateTime(now.year, now.month, now.day, 2);
+    final off = check.add(const Duration(minutes: 5));
+    final end = DateTime(now.year, now.month, now.day, 7);
     final events = [
-      ScreenEvent(type: ScreenEventType.screenNonInteractive, timestamp: bedtime),
-      ScreenEvent(type: ScreenEventType.screenInteractive, timestamp: wake),
+      ScreenEvent(type: ScreenEventType.screenNonInteractive, timestamp: start),
+      ScreenEvent(type: ScreenEventType.screenInteractive, timestamp: check),
+      ScreenEvent(type: ScreenEventType.screenNonInteractive, timestamp: off),
+      ScreenEvent(type: ScreenEventType.screenInteractive, timestamp: end),
     ];
-    final source = _FixedUsageSource(events);
-
-    final repository = SqfliteNightRepository();
-
-    // (a) seed a detected night.
-    await repository.syncFromUsageSource(source, lookbackDays: 1);
-    final detected = await repository.latestNight();
-    expect(detected, isNotNull);
-    expect(detected!.corrected, isFalse);
-
-    // (b) apply a correction, as the night screen's save action does.
-    final correctedStart = bedtime.subtract(const Duration(minutes: 15));
-    final correctedEnd = wake.add(const Duration(minutes: 10));
-    await repository.upsertNight(
-      start: correctedStart,
-      end: correctedEnd,
-      awakenings: 3,
-      corrected: true,
-    );
-
-    // (c) run a sync again with the same events.
-    await repository.syncFromUsageSource(source, lookbackDays: 1);
-
-    // (d) the corrected values must survive the sync.
-    final afterSync = await repository.latestNight();
-    expect(afterSync, isNotNull);
-    expect(afterSync!.corrected, isTrue);
-    expect(afterSync.startUtc, correctedStart.toUtc());
-    expect(afterSync.endUtc, correctedEnd.toUtc());
-    expect(afterSync.awakenings, 3);
-
-    // (e) a fresh repository instance reading the same database must see
-    // the same corrected values.
-    final freshRepository = SqfliteNightRepository();
-    final fromFreshInstance = await freshRepository.latestNight();
-    expect(fromFreshInstance, isNotNull);
-    expect(fromFreshInstance!.corrected, isTrue);
-    expect(fromFreshInstance.startUtc, correctedStart.toUtc());
-    expect(fromFreshInstance.endUtc, correctedEnd.toUtc());
-    expect(fromFreshInstance.awakenings, 3);
+    final detected = findSleepWindow(events)!;
+    expect(detected.segments.map((s) => [s.start, s.end]).toList(), [
+      [start, check],
+      [off, end],
+    ]);
+    for (final repository in [
+      SqfliteNightRepository(),
+      InMemoryNightRepository(),
+    ]) {
+      for (var sync = 0; sync < 2; sync++) {
+        await repository.syncFromUsageSource(
+          _FixedUsageSource(events),
+          lookbackDays: 1,
+        );
+        final night = (await repository.latestNight())!;
+        final stored = await repository.segmentsForNight(night.id!);
+        expect(
+          stored.map((s) => [s.startUtc.toUtc(), s.endUtc.toUtc()]).toList(),
+          detected.segments
+              .map((s) => [s.start.toUtc(), s.end.toUtc()])
+              .toList(),
+        );
+        expect(night.awakenings, 1);
+      }
+    }
   });
+
+  test(
+    'learned shifts apply once to future predictions and never invert a night',
+    () async {
+      final now = DateTime.now();
+      final start = DateTime(now.year, now.month, now.day - 1, 23);
+      final end = DateTime(now.year, now.month, now.day, 6);
+      final source = _FixedUsageSource([
+        ScreenEvent(
+          type: ScreenEventType.screenNonInteractive,
+          timestamp: start,
+        ),
+        ScreenEvent(type: ScreenEventType.screenInteractive, timestamp: end),
+      ]);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt('offset_start_minutes', 15);
+      final repository = InMemoryNightRepository();
+      await repository.syncFromUsageSource(source, lookbackDays: 1);
+      await repository.syncFromUsageSource(source, lookbackDays: 1);
+      expect(
+        (await repository.latestNight())!.startUtc,
+        start.add(const Duration(minutes: 15)).toUtc(),
+      );
+      await prefs.setInt('offset_start_minutes', 600);
+      await repository.syncFromUsageSource(source, lookbackDays: 1);
+      final guarded = (await repository.latestNight())!;
+      expect(guarded.startUtc, start.toUtc());
+      expect(guarded.startUtc.isBefore(guarded.endUtc), isTrue);
+    },
+  );
+
+  test('night-window filtering uses local hours for UTC events', () {
+    final start = DateTime(2026, 1, 2, 20, 1);
+    final end = DateTime(2026, 1, 3, 6);
+    final window = findSleepWindow([
+      ScreenEvent(
+        type: ScreenEventType.screenNonInteractive,
+        timestamp: start.toUtc(),
+      ),
+      ScreenEvent(
+        type: ScreenEventType.screenInteractive,
+        timestamp: end.toUtc(),
+      ),
+    ]);
+    expect(window?.start, start.toUtc());
+  });
+
+  test('UTC inputs use local sleep dates at 23:59, 00:01 and noon', () async {
+    final beforeMidnight = DateTime(2026, 1, 2, 23, 59);
+    final afterMidnight = DateTime(2026, 1, 3, 0, 1);
+    final afterNoon = DateTime(2026, 1, 3, 12, 1);
+    expect(sleepDateKey(beforeMidnight.toUtc()), '2026-01-02');
+    expect(sleepDateKey(afterMidnight.toUtc()), '2026-01-02');
+    expect(sleepDateKey(afterNoon.toUtc()), '2026-01-03');
+    for (final repository in [
+      SqfliteNightRepository(),
+      InMemoryNightRepository(),
+    ]) {
+      final end = DateTime(2026, 1, 3, 7);
+      final first = await repository.upsertNight(
+        start: beforeMidnight.toUtc(),
+        end: end.toUtc(),
+        awakenings: 0,
+      );
+      final second = await repository.upsertNight(
+        start: afterMidnight.toUtc(),
+        end: end.toUtc(),
+        awakenings: 0,
+      );
+      expect(second.id, first.id);
+      expect(second.startUtc.isUtc, isTrue);
+      expect(
+        second.startUtc.millisecondsSinceEpoch,
+        afterMidnight.millisecondsSinceEpoch,
+      );
+      expect(await repository.nightsSince(DateTime(2026)), hasLength(1));
+    }
+  });
+
+  test(
+    'correction across midnight updates the original id and survives sync',
+    () async {
+      for (final repository in [
+        SqfliteNightRepository(),
+        InMemoryNightRepository(),
+      ]) {
+        final start = DateTime(2026, 1, 2, 0, 30);
+        final end = DateTime(2026, 1, 2, 7);
+        final night = await repository.upsertNight(
+          start: start,
+          end: end,
+          awakenings: 0,
+        );
+        final corrected = await repository.upsertNight(
+          nightId: night.id,
+          start: DateTime(2026, 1, 1, 23, 45),
+          end: end,
+          awakenings: 0,
+          corrected: true,
+        );
+        expect(corrected.id, night.id);
+        expect(await repository.nightsSince(DateTime(2026)), hasLength(1));
+        final after = await repository.upsertNight(
+          start: start,
+          end: end,
+          awakenings: 0,
+          overwriteCorrected: false,
+        );
+        expect(after.corrected, isTrue);
+        expect(after.startUtc.toUtc(), corrected.startUtc.toUtc());
+      }
+    },
+  );
+
+  test(
+    'version 1 rows migrate to unique sleep dates with segments intact',
+    () async {
+      final db = await openDatabase(
+        dbPath,
+        version: 1,
+        onCreate: (db, _) async {
+          await db.execute(
+            'CREATE TABLE nights (id INTEGER PRIMARY KEY, start_utc INTEGER NOT NULL, end_utc INTEGER NOT NULL, awakenings INTEGER NOT NULL, corrected INTEGER NOT NULL, created_at INTEGER NOT NULL)',
+          );
+          await db.execute(
+            'CREATE TABLE segments (id INTEGER PRIMARY KEY, night_id INTEGER, start_utc INTEGER, end_utc INTEGER)',
+          );
+          for (final hour in [0, 23]) {
+            final start = DateTime(2026, 1, 2, hour, 30).millisecondsSinceEpoch;
+            final id = await db.insert('nights', {
+              'start_utc': start,
+              'end_utc': start + 14400000,
+              'awakenings': 0,
+              'corrected': 0,
+              'created_at': start,
+            });
+            await db.insert('segments', {
+              'night_id': id,
+              'start_utc': start,
+              'end_utc': start + 14400000,
+            });
+          }
+        },
+      );
+      await db.close();
+      final repository = SqfliteNightRepository();
+      final nights = await repository.nightsSince(DateTime(2026));
+      expect(nights, hasLength(2));
+      for (final night in nights) {
+        expect(await repository.segmentsForNight(night.id!), hasLength(1));
+      }
+    },
+  );
+
+  test('00:30 and 23:00 starts on one date remain separate nights', () async {
+    for (final repository in [
+      SqfliteNightRepository(),
+      InMemoryNightRepository(),
+    ]) {
+      final first = await repository.upsertNight(
+        start: DateTime(2026, 1, 2, 0, 30),
+        end: DateTime(2026, 1, 2, 7),
+        awakenings: 0,
+      );
+      final second = await repository.upsertNight(
+        start: DateTime(2026, 1, 2, 23),
+        end: DateTime(2026, 1, 3, 7),
+        awakenings: 0,
+      );
+      expect(first.id, isNot(second.id));
+      expect(await repository.nightsSince(DateTime(2026)), hasLength(2));
+    }
+  });
+
+  test(
+    'a corrected night survives a later sync and a fresh repository instance',
+    () async {
+      final now = DateTime.now();
+      final today = DateTime(now.year, now.month, now.day);
+      final bedtime = today
+          .subtract(const Duration(days: 1))
+          .add(const Duration(hours: 23));
+      final wake = today.add(const Duration(hours: 6));
+
+      final events = [
+        ScreenEvent(
+          type: ScreenEventType.screenNonInteractive,
+          timestamp: bedtime,
+        ),
+        ScreenEvent(type: ScreenEventType.screenInteractive, timestamp: wake),
+      ];
+      final source = _FixedUsageSource(events);
+
+      final repository = SqfliteNightRepository();
+
+      // (a) seed a detected night.
+      await repository.syncFromUsageSource(source, lookbackDays: 1);
+      final detected = await repository.latestNight();
+      expect(detected, isNotNull);
+      expect(detected!.corrected, isFalse);
+
+      // (b) apply a correction, as the night screen's save action does.
+      final correctedStart = bedtime.subtract(const Duration(minutes: 15));
+      final correctedEnd = wake.add(const Duration(minutes: 10));
+      await repository.upsertNight(
+        start: correctedStart,
+        end: correctedEnd,
+        awakenings: 3,
+        corrected: true,
+      );
+
+      // (c) run a sync again with the same events.
+      await repository.syncFromUsageSource(source, lookbackDays: 1);
+
+      // (d) the corrected values must survive the sync.
+      final afterSync = await repository.latestNight();
+      expect(afterSync, isNotNull);
+      expect(afterSync!.corrected, isTrue);
+      expect(afterSync.startUtc, correctedStart.toUtc());
+      expect(afterSync.endUtc, correctedEnd.toUtc());
+      expect(afterSync.awakenings, 3);
+
+      // (e) a fresh repository instance reading the same database must see
+      // the same corrected values.
+      final freshRepository = SqfliteNightRepository();
+      final fromFreshInstance = await freshRepository.latestNight();
+      expect(fromFreshInstance, isNotNull);
+      expect(fromFreshInstance!.corrected, isTrue);
+      expect(fromFreshInstance.startUtc, correctedStart.toUtc());
+      expect(fromFreshInstance.endUtc, correctedEnd.toUtc());
+      expect(fromFreshInstance.awakenings, 3);
+    },
+  );
 }
