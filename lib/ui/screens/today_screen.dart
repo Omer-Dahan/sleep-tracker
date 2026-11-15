@@ -8,6 +8,7 @@ import '../../core/usage_source.dart';
 import '../../data/demo_seed.dart';
 import '../../data/night_repository.dart';
 import '../strings.dart';
+import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import 'night_screen.dart';
 
@@ -257,19 +258,27 @@ class _TodayContent extends StatelessWidget {
         children: [
           Text(AppStrings.todaySleepDuration, style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: AppSpacing.sm),
-          Text(
-            _formatHoursMinutes(duration),
-            style: Theme.of(context).textTheme.displayLarge?.copyWith(
-                  fontSize: 60,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
+          TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0, end: duration.inMinutes.toDouble()),
+            duration: reduceMotion(context) ? Duration.zero : AppDurations.counter,
+            curve: AppCurves.counter,
+            builder: (context, minutes, _) => Text(
+              _formatHoursMinutes(Duration(minutes: minutes.round())),
+              style: Theme.of(context).textTheme.displayLarge?.copyWith(
+                    fontSize: 60,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+            ),
           ),
           const SizedBox(height: AppSpacing.sm),
           Text(summaryLine, style: Theme.of(context).textTheme.bodyLarge),
           const SizedBox(height: AppSpacing.xxl),
           _WeekStrip(nights: week),
           const SizedBox(height: AppSpacing.xxl),
-          _NightOpenRow(night: night, segments: segments, repository: repository),
+          _FadeSlideIn(
+            delay: Duration.zero,
+            child: _NightOpenRow(night: night, segments: segments, repository: repository),
+          ),
           const SizedBox(height: AppSpacing.sm),
           Text(
             AppStrings.todayDragHint,
@@ -401,36 +410,39 @@ class _WeekSummaryCard extends StatelessWidget {
         children: [
           Text(AppStrings.todayWeekTitle, style: textTheme.titleMedium),
           const SizedBox(height: AppSpacing.md),
-          if (reminderEnabled && reminderTimeLabel != null) ...[
-            Row(
+          _FadeSlideIn(
+            delay: const Duration(milliseconds: 40),
+            child: reminderEnabled && reminderTimeLabel != null
+                ? Row(
+                    children: [
+                      Icon(Icons.notifications_outlined, size: 18, color: muted),
+                      const SizedBox(width: AppSpacing.sm),
+                      Expanded(child: Text(reminderTimeLabel!, style: textTheme.bodyMedium?.copyWith(color: muted))),
+                    ],
+                  )
+                : InkWell(
+                    onTap: onOpenSettings,
+                    child: Row(
+                      children: [
+                        Icon(Icons.notifications_off_outlined, size: 18, color: muted),
+                        const SizedBox(width: AppSpacing.sm),
+                        Expanded(
+                          child: Text(AppStrings.todayReminderOff, style: textTheme.bodyMedium?.copyWith(color: muted)),
+                        ),
+                      ],
+                    ),
+                  ),
+          ),
+          const SizedBox(height: AppSpacing.md),
+          _FadeSlideIn(
+            delay: const Duration(milliseconds: 80),
+            child: Row(
               children: [
-                Icon(Icons.notifications_outlined, size: 18, color: muted),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(child: Text(reminderTimeLabel!, style: textTheme.bodyMedium?.copyWith(color: muted))),
+                Expanded(child: _StatColumn(label: AppStrings.todayAvgBedtime, value: avgBedtime)),
+                Expanded(child: _StatColumn(label: AppStrings.todayAvgDuration, value: avgDuration)),
+                Expanded(child: _StatColumn(label: AppStrings.todayAvgAwakenings, value: avgAwakenings)),
               ],
             ),
-            const SizedBox(height: AppSpacing.md),
-          ] else ...[
-            InkWell(
-              onTap: onOpenSettings,
-              child: Row(
-                children: [
-                  Icon(Icons.notifications_off_outlined, size: 18, color: muted),
-                  const SizedBox(width: AppSpacing.sm),
-                  Expanded(
-                    child: Text(AppStrings.todayReminderOff, style: textTheme.bodyMedium?.copyWith(color: muted)),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: AppSpacing.md),
-          ],
-          Row(
-            children: [
-              Expanded(child: _StatColumn(label: AppStrings.todayAvgBedtime, value: avgBedtime)),
-              Expanded(child: _StatColumn(label: AppStrings.todayAvgDuration, value: avgDuration)),
-              Expanded(child: _StatColumn(label: AppStrings.todayAvgAwakenings, value: avgAwakenings)),
-            ],
           ),
         ],
       ),
@@ -475,13 +487,20 @@ class _WeekStrip extends StatelessWidget {
         : AppColorsLight.cardBorder;
     final today = DateTime.now();
     final days = List.generate(7, (i) => DateTime(today.year, today.month, today.day).subtract(Duration(days: 6 - i)));
+    const barMaxHeight = 32.0;
+    final maxMinutes = nights.isEmpty
+        ? 1
+        : nights.map((n) => n.duration.inMinutes).reduce((a, b) => a > b ? a : b).clamp(1, 24 * 60);
 
     return Row(
-      children: days.map((day) {
+      children: days.asMap().entries.map((entry) {
+        final index = entry.key;
+        final day = entry.value;
         final night = nights.where((n) {
           final start = n.startUtc.toLocal();
           return start.year == day.year && start.month == day.month && start.day == day.day;
         }).firstOrNull;
+        final proportion = night == null ? 0.0 : (night.duration.inMinutes / maxMinutes).clamp(0.0, 1.0);
 
         return Expanded(
           child: Padding(
@@ -496,6 +515,8 @@ class _WeekStrip extends StatelessWidget {
                 children: [
                   Text(_weekdayLabels[day.weekday % 7], style: Theme.of(context).textTheme.bodyMedium),
                   const SizedBox(height: AppSpacing.sm),
+                  _WeekCellBar(index: index, targetHeight: proportion * barMaxHeight, maxHeight: barMaxHeight),
+                  const SizedBox(height: AppSpacing.sm),
                   Text(
                     night != null ? _formatHoursMinutes(night.duration) : '–',
                     style: Theme.of(context).textTheme.titleMedium,
@@ -506,6 +527,109 @@ class _WeekStrip extends StatelessWidget {
           ),
         );
       }).toList(),
+    );
+  }
+}
+
+/// Fades a child in from 0 to 1 opacity with an 8px upward slide, after [delay].
+/// Appears instantly under reduced motion.
+class _FadeSlideIn extends StatefulWidget {
+  const _FadeSlideIn({required this.delay, required this.child});
+
+  final Duration delay;
+  final Widget child;
+
+  @override
+  State<_FadeSlideIn> createState() => _FadeSlideInState();
+}
+
+class _FadeSlideInState extends State<_FadeSlideIn> {
+  bool _started = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.delay == Duration.zero) {
+      _started = true;
+    } else {
+      Future.delayed(widget.delay, () {
+        if (mounted) setState(() => _started = true);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (reduceMotion(context)) return widget.child;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: _started ? 1.0 : 0.0),
+      duration: AppDurations.slow,
+      curve: AppCurves.enter,
+      child: widget.child,
+      builder: (context, t, child) => Opacity(
+        opacity: t,
+        child: Transform.translate(offset: Offset(0, 8 * (1 - t)), child: child),
+      ),
+    );
+  }
+}
+
+/// A week-strip bar that grows from zero height to [targetHeight], after a
+/// stagger of 30ms per [index]. Appears at full height instantly under reduced motion.
+class _WeekCellBar extends StatefulWidget {
+  const _WeekCellBar({required this.index, required this.targetHeight, required this.maxHeight});
+
+  final int index;
+  final double targetHeight;
+  final double maxHeight;
+
+  @override
+  State<_WeekCellBar> createState() => _WeekCellBarState();
+}
+
+class _WeekCellBarState extends State<_WeekCellBar> {
+  bool _started = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final delay = Duration(milliseconds: 30 * widget.index);
+    if (delay == Duration.zero) {
+      _started = true;
+    } else {
+      Future.delayed(delay, () {
+        if (mounted) setState(() => _started = true);
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.primary.withValues(alpha: 0.5);
+    final reduced = reduceMotion(context);
+    final height = reduced ? widget.targetHeight : null;
+    return SizedBox(
+      height: widget.maxHeight,
+      width: 6,
+      child: Align(
+        alignment: Alignment.bottomCenter,
+        child: height != null
+            ? _bar(height, color)
+            : TweenAnimationBuilder<double>(
+                tween: Tween(begin: 0, end: _started ? widget.targetHeight : 0),
+                duration: AppDurations.slow,
+                curve: AppCurves.enter,
+                builder: (context, h, _) => _bar(h, color),
+              ),
+      ),
+    );
+  }
+
+  Widget _bar(double height, Color color) {
+    return Container(
+      height: height,
+      width: 6,
+      decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(3)),
     );
   }
 }
