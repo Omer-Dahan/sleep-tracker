@@ -36,6 +36,30 @@ Widget _wrap(Widget child) {
   );
 }
 
+Future<void> _loadRealFonts() async {
+  final frankRuhlLibre = FontLoader('FrankRuhlLibre');
+  frankRuhlLibre.addFont(rootBundle.load('assets/fonts/FrankRuhlLibre-Variable.ttf'));
+  await frankRuhlLibre.load();
+
+  final heebo = FontLoader('Heebo');
+  heebo.addFont(rootBundle.load('assets/fonts/Heebo-Variable.ttf'));
+  await heebo.load();
+}
+
+// Renders goldens at a real phone's logical/physical size so the frames show
+// true layout and the bundled Hebrew typefaces instead of the test fallback font.
+Future<void> _usePhoneSizeAndRealFonts(WidgetTester tester) async {
+  await tester.binding.setSurfaceSize(const Size(360, 800));
+  tester.view.devicePixelRatio = 3.0;
+  tester.view.physicalSize = const Size(1080, 2400);
+  addTearDown(() async {
+    tester.view.resetDevicePixelRatio();
+    tester.view.resetPhysicalSize();
+    await tester.binding.setSurfaceSize(null);
+  });
+  await _loadRealFonts();
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -55,6 +79,7 @@ void main() {
   testWidgets(
     'today screen entrance animation frames',
     (tester) async {
+      await _usePhoneSizeAndRealFonts(tester);
       final repository = await _seededRepository();
       await tester.pumpWidget(_wrap(TodayScreen(repository: repository, usageSource: FakeUsageSource())));
 
@@ -79,6 +104,7 @@ void main() {
   testWidgets(
     'charts screen entrance animation frames',
     (tester) async {
+      await _usePhoneSizeAndRealFonts(tester);
       final repository = await _seededRepository();
       await tester.pumpWidget(_wrap(ChartsScreen(repository: repository)));
 
@@ -96,6 +122,7 @@ void main() {
   testWidgets(
     'night screen handle mid-drag frame',
     (tester) async {
+      await _usePhoneSizeAndRealFonts(tester);
       final repository = InMemoryNightRepository();
       final night = await repository.upsertNight(
         start: DateTime(2026, 1, 1, 23).toUtc(),
