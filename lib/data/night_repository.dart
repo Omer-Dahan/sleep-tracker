@@ -60,6 +60,42 @@ class NightSegment {
   final DateTime endUtc;
 }
 
+/// Counts wake sessions inside [window]: a wake session is a maximal run of
+/// screen activity, starting at a SCREEN_INTERACTIVE event and ending at the
+/// following SCREEN_NON_INTERACTIVE event (consecutive SCREEN_INTERACTIVE
+/// events within one run count as a single session). Sessions shorter than
+/// [awakeningSplitThreshold] are counted as awakenings; longer ones are the
+/// split boundary already handled by [findSleepWindow] and are not counted.
+/// A run left open by a missing trailing screen-off is not counted.
+int countAwakenings(List<ScreenEvent> events, SleepWindow window) {
+  final inWindow = events
+      .where((e) => e.timestamp.isAfter(window.start) && e.timestamp.isBefore(window.end))
+      .toList()
+    ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
+
+  var count = 0;
+  DateTime? runStart;
+
+  for (final event in inWindow) {
+    switch (event.type) {
+      case ScreenEventType.screenInteractive:
+        runStart ??= event.timestamp;
+      case ScreenEventType.screenNonInteractive:
+        if (runStart != null) {
+          if (event.timestamp.difference(runStart) < awakeningSplitThreshold) {
+            count++;
+          }
+          runStart = null;
+        }
+      case ScreenEventType.keyguardShown:
+      case ScreenEventType.keyguardHidden:
+        break;
+    }
+  }
+
+  return count;
+}
+
 /// Persists [Night]s (and their [NightSegment]s) and derives them from raw
 /// usage events via [findSleepWindow].
 abstract class NightRepository {
@@ -101,12 +137,7 @@ abstract class NightRepository {
       final window = findSleepWindow(events);
       if (window == null) continue;
 
-      final awakenings = events
-          .where((e) =>
-              e.type == ScreenEventType.screenInteractive &&
-              e.timestamp.isAfter(window.start) &&
-              e.timestamp.isBefore(window.end))
-          .length;
+      final awakenings = countAwakenings(events, window);
 
       await upsertNight(
         start: window.start,

@@ -16,7 +16,10 @@ class SleepWindow {
 }
 
 const _minSleepDuration = Duration(hours: 3);
-const _awakeningSplitThreshold = Duration(minutes: 20);
+
+/// A screen-on usage shorter than this is an awakening; this long or more
+/// splits the night into separate sleep windows instead.
+const awakeningSplitThreshold = Duration(minutes: 20);
 
 /// Splits a chronologically-sorted list of screen events into raw SCREEN_OFF
 /// to SCREEN_ON segments. A screen-on usage shorter than 20 minutes is an
@@ -37,7 +40,7 @@ List<SleepWindow> _rawSegments(List<ScreenEvent> events) {
           segStart = event.timestamp;
         } else if (segEnd != null) {
           final usage = event.timestamp.difference(segEnd);
-          if (usage >= _awakeningSplitThreshold) {
+          if (usage >= awakeningSplitThreshold) {
             segments.add(SleepWindow(start: segStart, end: segEnd));
             segStart = event.timestamp;
             segEnd = null;
