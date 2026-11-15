@@ -72,12 +72,19 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       notifications: notifications,
       prefs: prefs,
     );
+    if (planner.eveningEnabled) {
+      // The toggle defaults to on, but nothing is actually scheduled until
+      // permissions are requested and granted; redo that on every app start
+      // since Android drops exact alarms across process restarts and reboots.
+      await planner.setEveningEnabled(true);
+    }
     final eveningTimeLabel = await planner.eveningReminderTimeLabel();
     if (!mounted) return;
     setState(() {
       _planner = planner;
       _eveningEnabled = planner.eveningEnabled;
       _morningEnabled = planner.morningEnabled;
+      _eveningDenialReason = planner.eveningPermissionDenialReason;
       _eveningTimeLabel = eveningTimeLabel;
     });
   }
