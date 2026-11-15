@@ -4,6 +4,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:sheket/core/models.dart';
 import 'package:sheket/core/reminder_planner.dart';
 import 'package:sheket/data/night_repository.dart';
 
@@ -180,6 +181,39 @@ void main() {
       await planner.onFirstUnlock(now.add(const Duration(minutes: 5)));
 
       expect(calls.where((c) => c.method == 'zonedSchedule').length, 1);
+    });
+  });
+
+  group('handleScreenEvents', () {
+    test('an unlock ending a detected night schedules the summary morningDelay later', () async {
+      final calls = _mockNotificationChannel();
+      final repository = InMemoryNightRepository();
+      // Two calendar days back keeps the detected duration safely above the
+      // 3-hour minimum no matter what time of day this test actually runs.
+      final unlock = DateTime.now().add(const Duration(minutes: 1));
+      final bedtime = DateTime(unlock.year, unlock.month, unlock.day - 2, 23, 0);
+      await repository.upsertNight(start: bedtime, end: unlock, awakenings: 0);
+      final planner = await makePlanner(repository);
+
+      await planner.handleScreenEvents([
+        ScreenEvent(type: ScreenEventType.screenNonInteractive, timestamp: bedtime),
+        ScreenEvent(type: ScreenEventType.screenInteractive, timestamp: unlock),
+      ]);
+
+      final scheduleCall = calls.singleWhere((c) => c.method == 'zonedSchedule');
+      final scheduledLocal = DateTime.parse(
+        (scheduleCall.arguments as Map)['scheduledDateTimeISO8601'] as String,
+      ).toLocal();
+      expect(scheduledLocal.difference(unlock), ReminderPlanner.morningDelay);
+    });
+
+    test('schedules nothing when the events contain no detected night', () async {
+      final calls = _mockNotificationChannel();
+      final planner = await makePlanner(InMemoryNightRepository());
+
+      await planner.handleScreenEvents(const []);
+
+      expect(calls.where((c) => c.method == 'zonedSchedule'), isEmpty);
     });
   });
 

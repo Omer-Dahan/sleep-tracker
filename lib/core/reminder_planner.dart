@@ -3,6 +3,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/timezone.dart' as tz;
 
 import '../data/night_repository.dart';
+import 'models.dart';
+import 'sleep_algorithm.dart';
 
 /// Hebrew copy for the evening and morning sleep reminders.
 class ReminderCopy {
@@ -207,6 +209,17 @@ class ReminderPlanner {
       uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
       androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
     );
+  }
+
+  /// Looks for a completed sleep window in [events] (the same screen/keyguard
+  /// events reported by the native usage-events channel) and, if one ended,
+  /// treats the screen-on event that ended it as the day's first unlock,
+  /// scheduling the morning summary via [onFirstUnlock]. A no-op if no night
+  /// can be found in [events].
+  Future<void> handleScreenEvents(List<ScreenEvent> events) async {
+    final window = findSleepWindow(events);
+    if (window == null) return;
+    await onFirstUnlock(window.end);
   }
 
   /// Re-plans tonight's evening reminder against the latest learned

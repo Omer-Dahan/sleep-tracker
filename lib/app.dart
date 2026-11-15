@@ -2,8 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import 'core/reminder_planner.dart';
 import 'core/scan_clock.dart';
 import 'core/usage_source.dart';
 import 'data/demo_seed.dart';
@@ -80,8 +83,36 @@ class _NavShellState extends State<_NavShell> {
     } else {
       await widget.nightRepository.syncFromUsageSource(widget.usageSource);
       unawaited(ScanClock.record());
+      unawaited(_scheduleMorningSummary());
     }
     if (mounted) setState(() => _ready = true);
+  }
+
+  /// Detects last night's unlock from the same usage-events window
+  /// [NightRepository.syncFromUsageSource] just read, and schedules the
+  /// morning summary off it. A no-op if no night is found.
+  Future<void> _scheduleMorningSummary() async {
+    final today = DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day);
+    final events = await widget.usageSource.queryEvents(
+      today.subtract(const Duration(hours: 12)),
+      today.add(const Duration(hours: 12)),
+    );
+
+    final prefs = await SharedPreferences.getInstance();
+    final notifications = FlutterLocalNotificationsPlugin();
+    try {
+      await notifications.initialize(
+        const InitializationSettings(android: AndroidInitializationSettings('ic_notification')),
+      );
+    } catch (_) {
+      // A failed init must not crash the app; the summary just stays unavailable this session.
+    }
+    final planner = ReminderPlanner(
+      nightRepository: widget.nightRepository,
+      notifications: notifications,
+      prefs: prefs,
+    );
+    await planner.handleScreenEvents(events);
   }
 
   @override
