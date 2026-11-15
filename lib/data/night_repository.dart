@@ -190,6 +190,12 @@ abstract class NightRepository {
         start: start,
         end: end,
         awakenings: awakenings,
+        segments: window.segments
+            .map(
+              (segment) =>
+                  NightSegment(startUtc: segment.start, endUtc: segment.end),
+            )
+            .toList(),
         overwriteCorrected: false,
       );
     }

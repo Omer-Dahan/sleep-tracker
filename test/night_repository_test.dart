@@ -56,6 +56,45 @@ void main() {
     }
   });
 
+  test('two syncs retain the exact detected screen-off segments', () async {
+    final now = DateTime.now();
+    final start = DateTime(now.year, now.month, now.day - 1, 23);
+    final check = DateTime(now.year, now.month, now.day, 2);
+    final off = check.add(const Duration(minutes: 5));
+    final end = DateTime(now.year, now.month, now.day, 7);
+    final events = [
+      ScreenEvent(type: ScreenEventType.screenNonInteractive, timestamp: start),
+      ScreenEvent(type: ScreenEventType.screenInteractive, timestamp: check),
+      ScreenEvent(type: ScreenEventType.screenNonInteractive, timestamp: off),
+      ScreenEvent(type: ScreenEventType.screenInteractive, timestamp: end),
+    ];
+    final detected = findSleepWindow(events)!;
+    expect(detected.segments.map((s) => [s.start, s.end]).toList(), [
+      [start, check],
+      [off, end],
+    ]);
+    for (final repository in [
+      SqfliteNightRepository(),
+      InMemoryNightRepository(),
+    ]) {
+      for (var sync = 0; sync < 2; sync++) {
+        await repository.syncFromUsageSource(
+          _FixedUsageSource(events),
+          lookbackDays: 1,
+        );
+        final night = (await repository.latestNight())!;
+        final stored = await repository.segmentsForNight(night.id!);
+        expect(
+          stored.map((s) => [s.startUtc.toUtc(), s.endUtc.toUtc()]).toList(),
+          detected.segments
+              .map((s) => [s.start.toUtc(), s.end.toUtc()])
+              .toList(),
+        );
+        expect(night.awakenings, 1);
+      }
+    }
+  });
+
   test(
     'learned shifts apply once to future predictions and never invert a night',
     () async {
