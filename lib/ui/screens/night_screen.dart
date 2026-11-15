@@ -165,20 +165,28 @@ class _NightScreenState extends State<NightScreen> {
     });
   }
 
-  /// Midpoints of screen-on gaps that fall inside the selected sleep band,
+  /// Midpoints of the recorded gaps between consecutive sleep segments,
   /// clipped to the selection, used to mark awakenings on the timeline.
+  /// Derived from [widget.night.awakenings] itself (both the count and the
+  /// candidate gaps come from the same stored segments) so the marks and
+  /// the summary count can never disagree; a zero-awakening night always
+  /// draws none, even while dragging the selection past the recorded
+  /// segments into the surrounding padding.
   List<DateTime> get _awakeningMarks {
+    if (widget.night.awakenings == 0) return const [];
+    final sorted = [..._segments]
+      ..sort((a, b) => a.startUtc.compareTo(b.startUtc));
     final marks = <DateTime>[];
-    for (final block in _screenOnBlocks) {
-      final overlapStart = block.startUtc.isAfter(_start)
-          ? block.startUtc
-          : _start;
-      final overlapEnd = block.endUtc.isBefore(_end) ? block.endUtc : _end;
+    for (var i = 0; i < sorted.length - 1; i++) {
+      final gapStart = sorted[i].endUtc;
+      final gapEnd = sorted[i + 1].startUtc;
+      final overlapStart = gapStart.isAfter(_start) ? gapStart : _start;
+      final overlapEnd = gapEnd.isBefore(_end) ? gapEnd : _end;
       if (overlapStart.isBefore(overlapEnd)) {
         marks.add(overlapStart.add(overlapEnd.difference(overlapStart) ~/ 2));
       }
     }
-    return marks;
+    return marks.take(widget.night.awakenings).toList();
   }
 
   List<NightSegment> get _screenOnBlocks =>
