@@ -118,6 +118,19 @@ class _ChartsContent extends StatelessWidget {
     // Matches the Material 3 NavigationBar default height in app.dart, so the
     // scatter caption clears the bottom nav bar with extra breathing room.
     const navigationBarHeight = 80.0;
+    // Section gap shrunk from AppSpacing.xxl (28) to 20 so the whole column
+    // fits a short screen without scrolling. Block budget, 3 gaps between
+    // the 4 sections:
+    //   segmentedControl 48 + gap 20 + averageBlock 120 + gap 20
+    //   + durationChart 220 + gap 20 + bedtimeChart 240 = 688
+    // Plus top padding (AppSpacing.xl = 20) and bottom padding
+    // (navigationBarHeight 80 + 24 = 104): 688 + 20 + 104 = 812 total.
+    // For a 2400px-tall phone (screenHeight) with a 24px status bar and a
+    // 48px system navigation bar: 2400 - 24 - 48 - 32 = 2296, comfortably
+    // above the 812 the column actually needs, so SingleChildScrollView
+    // below is a fallback for unusually short/zoomed viewports, not the
+    // normal path.
+    const sectionGap = 20.0;
     return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(
         AppSpacing.xl,
@@ -128,30 +141,57 @@ class _ChartsContent extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SegmentedButton<_Range>(
-            segments: const [
-              ButtonSegment(value: _Range.week, label: Text(AppStrings.chartsRangeWeek)),
-              ButtonSegment(value: _Range.month, label: Text(AppStrings.chartsRangeMonth)),
-            ],
-            selected: {range},
-            onSelectionChanged: (selection) => onRangeChanged(selection.first),
+          SizedBox(
+            height: 48,
+            child: SegmentedButton<_Range>(
+              segments: const [
+                ButtonSegment(value: _Range.week, label: Text(AppStrings.chartsRangeWeek)),
+                ButtonSegment(value: _Range.month, label: Text(AppStrings.chartsRangeMonth)),
+              ],
+              selected: {range},
+              onSelectionChanged: (selection) => onRangeChanged(selection.first),
+            ),
           ),
-          const SizedBox(height: AppSpacing.xxl),
-          Text(AppStrings.chartsAverageDuration, style: Theme.of(context).textTheme.titleMedium, textAlign: TextAlign.center),
-          const SizedBox(height: AppSpacing.sm),
-          Text(
-            '$hours:${_twoDigits(minutes)}',
-            style: Theme.of(context).textTheme.displayLarge?.copyWith(fontSize: 48),
-            textAlign: TextAlign.center,
+          const SizedBox(height: sectionGap),
+          SizedBox(
+            height: 120,
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(AppStrings.chartsAverageDuration, style: Theme.of(context).textTheme.titleMedium, textAlign: TextAlign.center),
+                const SizedBox(height: AppSpacing.sm),
+                Text(
+                  '$hours:${_twoDigits(minutes)}',
+                  style: Theme.of(context).textTheme.displayLarge?.copyWith(fontSize: 48),
+                  textAlign: TextAlign.center,
+                ),
+              ],
+            ),
           ),
-          const SizedBox(height: AppSpacing.xxl),
-          Text(AppStrings.chartsPerNight, style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: AppSpacing.lg),
-          SizedBox(height: 190, child: _DurationBarChart(nights: nights, range: range, repository: repository)),
-          const SizedBox(height: AppSpacing.xxl),
-          Text(AppStrings.chartsBedtimeVsDuration, style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: AppSpacing.lg),
-          _BedtimeDurationChart(nights: nights),
+          const SizedBox(height: sectionGap),
+          SizedBox(
+            height: 220,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(AppStrings.chartsPerNight, style: Theme.of(context).textTheme.titleMedium),
+                const SizedBox(height: AppSpacing.sm),
+                Expanded(child: _DurationBarChart(nights: nights, range: range, repository: repository)),
+              ],
+            ),
+          ),
+          const SizedBox(height: sectionGap),
+          SizedBox(
+            height: 240,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(AppStrings.chartsBedtimeVsDuration, style: Theme.of(context).textTheme.titleMedium),
+                const SizedBox(height: AppSpacing.sm),
+                Expanded(child: _BedtimeDurationChart(nights: nights)),
+              ],
+            ),
+          ),
         ],
       ),
     );
@@ -346,8 +386,7 @@ class _BedtimeDurationChart extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SizedBox(
-          height: 180,
+        Expanded(
           child: LayoutBuilder(
             builder: (context, constraints) {
               return CustomPaint(
