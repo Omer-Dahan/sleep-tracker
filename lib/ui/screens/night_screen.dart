@@ -248,7 +248,7 @@ class _NightScreenState extends State<NightScreen> {
                         minHeight: constraints.maxHeight - AppSpacing.xl * 2,
                       ),
                       child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
+                        mainAxisAlignment: MainAxisAlignment.start,
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           Text(
@@ -256,7 +256,7 @@ class _NightScreenState extends State<NightScreen> {
                             style: Theme.of(context).textTheme.titleLarge,
                             textAlign: TextAlign.center,
                           ),
-                          const SizedBox(height: AppSpacing.sm),
+                          const SizedBox(height: AppSpacing.xl),
                           Text(
                             '${_formatHoursMinutes(_end.difference(_start))} · ${_awakeningsLabel(widget.night.awakenings)}',
                             style: Theme.of(context).textTheme.bodyLarge
