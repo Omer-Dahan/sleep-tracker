@@ -1,0 +1,7 @@
+tags:
+  golden:
+    description: >-
+      Image captures for human review of animation frames (test/motion_frames_test.dart);
+      not a pixel-diff regression gate. Gated at the test level by
+      `skip: !autoUpdateGoldenFiles`, so plain `flutter test` always passes and
+      `flutter test --update-goldens` regenerates the PNGs under test/goldens/.
