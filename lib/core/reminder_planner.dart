@@ -1,5 +1,7 @@
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:timezone/data/latest.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
 import '../data/night_repository.dart';
@@ -47,6 +49,9 @@ class ReminderPlanner {
   static const _eveningEnabledKey = 'reminder_evening_enabled';
   static const _morningEnabledKey = 'reminder_morning_enabled';
   static const _lastMorningDateKey = 'reminder_last_morning_date';
+  static const _lastTimeZoneKey = 'reminder_last_timezone';
+
+  static bool _tzDatabaseInitialized = false;
 
   static const _permissionDenialMessage =
       'לא ניתן להפעיל את התזכורת בלי אישור להתראות ולהתראות מדויקות במכשיר.';
@@ -137,22 +142,33 @@ class ReminderPlanner {
   /// The learned average bedtime, as a time-of-day [Duration] since
   /// midnight, derived from the last [lookbackDays] nights. Falls back to
   /// [fallbackBedtime] when fewer than [minNightsForLearning] are on record.
+  ///
+  /// Bedtimes are averaged on a continuous night axis rather than as plain
+  /// clock minutes: a bedtime before noon (e.g. 00:30) is treated as
+  /// belonging to the previous night and shifted by +24h before averaging,
+  /// since an ordinary mean of times either side of midnight (23:30, 00:30)
+  /// would otherwise average to a time near noon instead of near midnight.
   Future<Duration> learnedBedtime() async {
     final since = DateTime.now().subtract(const Duration(days: lookbackDays));
     final nights = await _nightRepository.nightsSince(since);
     if (nights.length < minNightsForLearning) return fallbackBedtime;
 
-    final minutesOfDay = nights.map((night) {
+    const minutesPerDay = 24 * 60;
+    const noon = 12 * 60;
+
+    final minutesOnNightAxis = nights.map((night) {
       final local = night.startUtc.toLocal();
-      return local.hour * 60 + local.minute;
+      final minutesOfDay = local.hour * 60 + local.minute;
+      return minutesOfDay < noon ? minutesOfDay + minutesPerDay : minutesOfDay;
     });
-    final average = minutesOfDay.reduce((a, b) => a + b) / nights.length;
-    return Duration(minutes: average.round());
+    final average = minutesOnNightAxis.reduce((a, b) => a + b) / nights.length;
+    return _normalizeTimeOfDay(Duration(minutes: average.round()));
   }
 
   /// Schedules (or reschedules) the evening reminder for its next
   /// occurrence. A no-op when the user has disabled it.
   Future<void> scheduleEvening() async {
+    await _ensureLocalTimeZone();
     await _notifications.cancel(eveningNotificationId);
     await _notifications.cancel(snoozeNotificationId);
     if (!eveningEnabled) return;
@@ -174,6 +190,7 @@ class ReminderPlanner {
 
   /// Snoozes the evening reminder by [snoozeDuration], re-firing it once.
   Future<void> snoozeEvening() async {
+    await _ensureLocalTimeZone();
     await _notifications.cancel(eveningNotificationId);
     await _notifications.zonedSchedule(
       snoozeNotificationId,
@@ -192,6 +209,7 @@ class ReminderPlanner {
   /// if there is no recorded night yet, or if disabled by the user.
   Future<void> onFirstUnlock(DateTime unlockAt) async {
     if (!morningEnabled) return;
+    await _ensureLocalTimeZone();
 
     final dayKey = DateTime(unlockAt.year, unlockAt.month, unlockAt.day).toIso8601String();
     if (_prefs.getString(_lastMorningDateKey) == dayKey) return;
@@ -231,7 +249,33 @@ class ReminderPlanner {
   /// across both.
   Future<void> rescheduleOnStartOrBoot() => scheduleEvening();
 
-  tz.TZDateTime _toTz(DateTime local) => tz.TZDateTime.from(local, tz.UTC);
+  /// Loads the timezone database (once) and points [tz.local] at the
+  /// device's current IANA zone, so repeating schedules are matched against
+  /// local wall-clock time and survive DST transitions instead of drifting
+  /// by the DST offset. Falls back to UTC if the platform can't report a
+  /// zone (e.g. in tests, where the native channel isn't mocked).
+  Future<void> _ensureLocalTimeZone() async {
+    if (!_tzDatabaseInitialized) {
+      tz_data.initializeTimeZones();
+      _tzDatabaseInitialized = true;
+    }
+
+    String zoneName;
+    try {
+      zoneName = (await FlutterTimezone.getLocalTimezone()).identifier;
+    } catch (_) {
+      zoneName = 'UTC';
+    }
+
+    try {
+      tz.setLocalLocation(tz.getLocation(zoneName));
+    } catch (_) {
+      tz.setLocalLocation(tz.UTC);
+    }
+    await _prefs.setString(_lastTimeZoneKey, zoneName);
+  }
+
+  tz.TZDateTime _toTz(DateTime local) => tz.TZDateTime.from(local, tz.local);
 
   Duration _normalizeTimeOfDay(Duration timeOfDay) {
     const minutesPerDay = 24 * 60;

@@ -87,6 +87,19 @@ void main() {
 
       expect(await planner.learnedBedtime(), const Duration(hours: 23, minutes: 10));
     });
+
+    test('averages across midnight using a circular mean, not a plain mean', () async {
+      _mockNotificationChannel();
+      final today = DateTime.now();
+      final repository = await _repositoryWithNights([
+        DateTime(today.year, today.month, today.day - 2, 23, 30),
+        DateTime(today.year, today.month, today.day - 1, 0, 30),
+        DateTime(today.year, today.month, today.day, 1, 30),
+      ]);
+      final planner = await makePlanner(repository);
+
+      expect(await planner.learnedBedtime(), const Duration(hours: 0, minutes: 30));
+    });
   });
 
   group('toggles', () {
@@ -129,6 +142,26 @@ void main() {
       ).toLocal();
       expect(scheduledLocal.hour, 22);
       expect(scheduledLocal.minute, 30);
+    });
+
+    test('schedules at the circular-mean bedtime minus the lead time across midnight', () async {
+      final calls = _mockNotificationChannel();
+      final today = DateTime.now();
+      final repository = await _repositoryWithNights([
+        DateTime(today.year, today.month, today.day - 2, 23, 30),
+        DateTime(today.year, today.month, today.day - 1, 0, 30),
+        DateTime(today.year, today.month, today.day, 1, 30),
+      ]);
+      final planner = await makePlanner(repository);
+
+      await planner.scheduleEvening();
+
+      final scheduleCall = calls.singleWhere((c) => c.method == 'zonedSchedule');
+      final scheduledLocal = DateTime.parse(
+        (scheduleCall.arguments as Map)['scheduledDateTimeISO8601'] as String,
+      ).toLocal();
+      expect(scheduledLocal.hour, 0);
+      expect(scheduledLocal.minute, 0);
     });
 
     test('falls back to the default bedtime minus the lead time with no history', () async {
