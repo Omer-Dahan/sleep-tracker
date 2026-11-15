@@ -44,7 +44,9 @@ class CorrectionTracker {
     final values = trimmed.map(int.parse).toList();
     final sameDirection = values.first != 0 && values.every((v) => v.sign == values.first.sign);
     final spreadMinutes = values.reduce(math.max) - values.reduce(math.min);
-    if (!sameDirection || spreadMinutes > similarWindow.inMinutes) return Duration.zero;
+    if (!sameDirection || spreadMinutes > similarWindow.inMinutes) {
+      return Duration.zero;
+    }
 
     final averageMinutes = (values.reduce((a, b) => a + b) / values.length).round();
     final newOffset = currentOffset(handle) + Duration(minutes: averageMinutes);
@@ -194,7 +196,9 @@ class _NightScreenState extends State<NightScreen> {
 
     final startDelta = _start.difference(_originalStart);
     final shiftFromStart = await tracker.recordCorrection('start', startDelta);
-    if (shiftFromStart != Duration.zero) finalStart = finalStart.add(shiftFromStart);
+    if (shiftFromStart != Duration.zero) {
+      finalStart = finalStart.add(shiftFromStart);
+    }
 
     final endDelta = _end.difference(_originalEnd);
     final shiftFromEnd = await tracker.recordCorrection('end', endDelta);
