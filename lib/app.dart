@@ -12,11 +12,39 @@ import 'core/usage_source.dart';
 import 'data/demo_seed.dart';
 import 'data/night_repository.dart';
 import 'ui/screens/charts_screen.dart';
+import 'ui/screens/night_screen.dart';
 import 'ui/screens/permission_screen.dart';
 import 'ui/screens/settings_screen.dart';
 import 'ui/screens/today_screen.dart';
 import 'ui/strings.dart';
 import 'ui/theme/app_theme.dart';
+import 'ui/theme/motion.dart';
+
+/// Push route for [NightScreen]: a fade with a short upward slide, used
+/// instead of the platform default so the push reads as softer than a
+/// screen swap. Still a plain [Navigator] push, so back button/gesture
+/// behavior is untouched.
+Route<void> nightScreenRoute(BuildContext context, {required Night night, required NightRepository repository}) {
+  final duration = reduceMotion(context) ? Duration.zero : AppDurations.route;
+  return PageRouteBuilder<void>(
+    transitionDuration: duration,
+    reverseTransitionDuration: duration,
+    pageBuilder: (context, animation, secondaryAnimation) => NightScreen(night: night, repository: repository),
+    transitionsBuilder: (context, animation, secondaryAnimation, child) {
+      final curved = CurvedAnimation(parent: animation, curve: AppCurves.enter, reverseCurve: AppCurves.exit);
+      return FadeTransition(
+        opacity: curved,
+        child: AnimatedBuilder(
+          animation: curved,
+          builder: (context, _) => Transform.translate(
+            offset: Offset(0, (1 - curved.value) * 12),
+            child: child,
+          ),
+        ),
+      );
+    },
+  );
+}
 
 class SheketApp extends StatelessWidget {
   SheketApp({super.key, UsageSource? usageSource, NightRepository? nightRepository})
@@ -67,14 +95,58 @@ class _NavShell extends StatefulWidget {
   State<_NavShell> createState() => _NavShellState();
 }
 
-class _NavShellState extends State<_NavShell> {
+class _NavShellState extends State<_NavShell> with SingleTickerProviderStateMixin {
   int _index = 0;
+  int? _previousIndex;
+  int _direction = 1;
   bool _ready = false;
+  late final AnimationController _tabController;
 
   @override
   void initState() {
     super.initState();
+    _tabController = AnimationController(vsync: this, duration: AppDurations.tabSwitch);
     _prepare();
+  }
+
+  @override
+  void dispose() {
+    _tabController.dispose();
+    super.dispose();
+  }
+
+  void _selectTab(int value) {
+    if (value == _index) return;
+    final reduced = reduceMotion(context);
+    final previous = _index;
+    setState(() {
+      _previousIndex = reduced ? null : previous;
+      _direction = value > previous ? 1 : -1;
+      _index = value;
+    });
+    if (!reduced) {
+      _tabController.forward(from: 0).whenCompleteOrCancel(() {
+        if (mounted) setState(() => _previousIndex = null);
+      });
+    }
+  }
+
+  Widget _tabLayer(int i, Widget child) {
+    if (_previousIndex == null) return child;
+    final isIncoming = i == _index;
+    return AnimatedBuilder(
+      animation: _tabController,
+      builder: (context, animatedChild) {
+        final t = _tabController.value;
+        final opacity = isIncoming ? t : 1 - t;
+        final dx = isIncoming ? (1 - t) * 6 * _direction : -t * 6 * _direction;
+        return Opacity(
+          opacity: opacity,
+          child: Transform.translate(offset: Offset(dx, 0), child: animatedChild),
+        );
+      },
+      child: child,
+    );
   }
 
   Future<void> _prepare() async {
@@ -124,16 +196,25 @@ class _NavShellState extends State<_NavShell> {
       TodayScreen(
         repository: widget.nightRepository,
         usageSource: widget.usageSource,
-        onOpenSettings: () => setState(() => _index = 2),
+        onOpenSettings: () => _selectTab(2),
       ),
       ChartsScreen(repository: widget.nightRepository),
       SettingsScreen(usageSource: widget.usageSource, nightRepository: widget.nightRepository),
     ];
     return Scaffold(
-      body: IndexedStack(index: _index, children: screens),
+      body: Stack(
+        children: [
+          for (var i = 0; i < screens.length; i++)
+            Positioned.fill(
+              child: i == _index || i == _previousIndex
+                  ? _tabLayer(i, screens[i])
+                  : Visibility(maintainState: true, visible: false, child: screens[i]),
+            ),
+        ],
+      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _index,
-        onDestinationSelected: (value) => setState(() => _index = value),
+        onDestinationSelected: _selectTab,
         destinations: const [
           NavigationDestination(icon: Icon(Icons.bedtime_outlined), selectedIcon: Icon(Icons.bedtime), label: AppStrings.navToday),
           NavigationDestination(icon: Icon(Icons.show_chart_outlined), selectedIcon: Icon(Icons.show_chart), label: AppStrings.navCharts),

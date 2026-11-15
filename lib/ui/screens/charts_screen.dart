@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 
+import '../../app.dart';
 import '../../data/night_repository.dart';
 import '../strings.dart';
 import '../theme/motion.dart';
 import '../theme/tokens.dart';
-import 'night_screen.dart';
 
 enum _Range { week, month }
 
@@ -300,7 +300,7 @@ class _DurationBarChartState extends State<_DurationBarChart> with SingleTickerP
             final night = nightsByDay[index];
             if (night == null) return;
             Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => NightScreen(night: night, repository: widget.repository)),
+              nightScreenRoute(context, night: night, repository: widget.repository),
             );
           },
           child: AnimatedBuilder(

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../app.dart';
 import '../../core/reminder_planner.dart';
 import '../../core/scan_clock.dart';
 import '../../core/usage_source.dart';
@@ -10,7 +11,7 @@ import '../../data/night_repository.dart';
 import '../strings.dart';
 import '../theme/motion.dart';
 import '../theme/tokens.dart';
-import 'night_screen.dart';
+import '../widgets/press_scale.dart';
 
 class TodayScreen extends StatefulWidget {
   const TodayScreen({super.key, required this.repository, required this.usageSource, this.onOpenSettings});
@@ -317,39 +318,39 @@ class _NightOpenRow extends StatelessWidget {
         ? '${_segmentsLabel(segments.length)} · ${AppStrings.todayCorrected}'
         : _segmentsLabel(segments.length);
 
-    return InkWell(
-      borderRadius: BorderRadius.circular(AppRadii.card),
-      onTap: () {
-        Navigator.of(context).push(
-          MaterialPageRoute(
-            builder: (_) => NightScreen(night: night, repository: repository),
+    return PressScale(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppRadii.card),
+        onTap: () {
+          Navigator.of(context).push(
+            nightScreenRoute(context, night: night, repository: repository),
+          );
+        },
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          decoration: BoxDecoration(
+            border: Border.all(color: cardBorder, width: 1),
+            borderRadius: BorderRadius.circular(AppRadii.card),
           ),
-        );
-      },
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.all(AppSpacing.lg),
-        decoration: BoxDecoration(
-          border: Border.all(color: cardBorder, width: 1),
-          borderRadius: BorderRadius.circular(AppRadii.card),
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(AppStrings.todayLastNightTitle, style: textTheme.titleMedium),
-                  const SizedBox(height: AppSpacing.xs),
-                  Text(subtitle, style: textTheme.bodyMedium?.copyWith(color: muted)),
-                ],
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(AppStrings.todayLastNightTitle, style: textTheme.titleMedium),
+                    const SizedBox(height: AppSpacing.xs),
+                    Text(subtitle, style: textTheme.bodyMedium?.copyWith(color: muted)),
+                  ],
+                ),
               ),
-            ),
-            Directionality(
-              textDirection: TextDirection.ltr,
-              child: Icon(Icons.chevron_left, color: muted),
-            ),
-          ],
+              Directionality(
+                textDirection: TextDirection.ltr,
+                child: Icon(Icons.chevron_left, color: muted),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -420,16 +421,19 @@ class _WeekSummaryCard extends StatelessWidget {
                       Expanded(child: Text(reminderTimeLabel!, style: textTheme.bodyMedium?.copyWith(color: muted))),
                     ],
                   )
-                : InkWell(
-                    onTap: onOpenSettings,
-                    child: Row(
-                      children: [
-                        Icon(Icons.notifications_off_outlined, size: 18, color: muted),
-                        const SizedBox(width: AppSpacing.sm),
-                        Expanded(
-                          child: Text(AppStrings.todayReminderOff, style: textTheme.bodyMedium?.copyWith(color: muted)),
-                        ),
-                      ],
+                : PressScale(
+                    child: InkWell(
+                      onTap: onOpenSettings,
+                      child: Row(
+                        children: [
+                          Icon(Icons.notifications_off_outlined, size: 18, color: muted),
+                          const SizedBox(width: AppSpacing.sm),
+                          Expanded(
+                            child:
+                                Text(AppStrings.todayReminderOff, style: textTheme.bodyMedium?.copyWith(color: muted)),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
           ),

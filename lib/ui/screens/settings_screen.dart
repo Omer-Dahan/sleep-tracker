@@ -11,6 +11,7 @@ import '../../core/usage_source.dart';
 import '../../data/night_repository.dart';
 import '../strings.dart';
 import '../theme/tokens.dart';
+import '../widgets/press_scale.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, required this.usageSource, required this.nightRepository});
@@ -282,7 +283,7 @@ class _SettingsRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return InkWell(
+    final row = InkWell(
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg, vertical: AppSpacing.md),
@@ -310,5 +311,6 @@ class _SettingsRow extends StatelessWidget {
         ),
       ),
     );
+    return onTap == null ? row : PressScale(child: row);
   }
 }
