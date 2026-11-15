@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'package:sheket/core/models.dart';
+import 'package:sheket/core/sleep_algorithm.dart';
 import 'package:sheket/core/usage_source.dart';
 import 'package:sheket/data/night_repository.dart';
 
@@ -49,6 +50,54 @@ void main() {
     await db.close();
     if (await File(dbPath).exists()) {
       await File(dbPath).delete();
+    }
+  });
+
+  test('night-window filtering uses local hours for UTC events', () {
+    final start = DateTime(2026, 1, 2, 20, 1);
+    final end = DateTime(2026, 1, 3, 6);
+    final window = findSleepWindow([
+      ScreenEvent(
+        type: ScreenEventType.screenNonInteractive,
+        timestamp: start.toUtc(),
+      ),
+      ScreenEvent(
+        type: ScreenEventType.screenInteractive,
+        timestamp: end.toUtc(),
+      ),
+    ]);
+    expect(window?.start, start.toUtc());
+  });
+
+  test('UTC inputs use local sleep dates at 23:59, 00:01 and noon', () async {
+    final beforeMidnight = DateTime(2026, 1, 2, 23, 59);
+    final afterMidnight = DateTime(2026, 1, 3, 0, 1);
+    final afterNoon = DateTime(2026, 1, 3, 12, 1);
+    expect(sleepDateKey(beforeMidnight.toUtc()), '2026-01-02');
+    expect(sleepDateKey(afterMidnight.toUtc()), '2026-01-02');
+    expect(sleepDateKey(afterNoon.toUtc()), '2026-01-03');
+    for (final repository in [
+      SqfliteNightRepository(),
+      InMemoryNightRepository(),
+    ]) {
+      final end = DateTime(2026, 1, 3, 7);
+      final first = await repository.upsertNight(
+        start: beforeMidnight.toUtc(),
+        end: end.toUtc(),
+        awakenings: 0,
+      );
+      final second = await repository.upsertNight(
+        start: afterMidnight.toUtc(),
+        end: end.toUtc(),
+        awakenings: 0,
+      );
+      expect(second.id, first.id);
+      expect(second.startUtc.isUtc, isTrue);
+      expect(
+        second.startUtc.millisecondsSinceEpoch,
+        afterMidnight.millisecondsSinceEpoch,
+      );
+      expect(await repository.nightsSince(DateTime(2026)), hasLength(1));
     }
   });
 

@@ -65,7 +65,7 @@ List<SleepWindow> _rawSegments(List<ScreenEvent> events) {
 }
 
 bool _startsInNightWindow(DateTime start) {
-  final hour = start.hour;
+  final hour = start.toLocal().hour;
   return hour >= 20 || hour < 4;
 }
 

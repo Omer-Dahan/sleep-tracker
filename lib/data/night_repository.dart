@@ -6,10 +6,11 @@ import '../core/sleep_algorithm.dart';
 import '../core/usage_source.dart';
 
 String sleepDateKey(DateTime start) {
+  final local = start.toLocal();
   final date = DateTime(
-    start.year,
-    start.month,
-    start.day - (start.hour < 12 ? 1 : 0),
+    local.year,
+    local.month,
+    local.day - (local.hour < 12 ? 1 : 0),
   );
   return '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
 }
@@ -312,11 +313,11 @@ class SqfliteNightRepository extends NightRepository {
     final key = sleepDateKey(start);
 
     final night = Night(
-      startUtc: start,
-      endUtc: end,
+      startUtc: start.toUtc(),
+      endUtc: end.toUtc(),
       awakenings: awakenings,
       corrected: corrected,
-      createdAt: DateTime.now(),
+      createdAt: DateTime.now().toUtc(),
     );
 
     return db.transaction<Night>((txn) async {
@@ -413,11 +414,11 @@ class InMemoryNightRepository extends NightRepository {
 
     final night = Night(
       id: index >= 0 ? _nights[index].id : _nextId++,
-      startUtc: start,
-      endUtc: end,
+      startUtc: start.toUtc(),
+      endUtc: end.toUtc(),
       awakenings: awakenings,
       corrected: corrected,
-      createdAt: DateTime.now(),
+      createdAt: DateTime.now().toUtc(),
     );
 
     if (index >= 0) {
