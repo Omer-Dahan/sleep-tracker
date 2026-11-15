@@ -131,15 +131,23 @@ class _NavShellState extends State<_NavShell> with SingleTickerProviderStateMixi
     }
   }
 
+  /// Always returns the same shape (an [Opacity] around a [Transform]
+  /// around [child]) regardless of transition state: letting the shape
+  /// itself vary (e.g. returning [child] bare when at rest) would make the
+  /// Visibility ancestor below remount [child] on every tab switch instead
+  /// of preserving its state.
   Widget _tabLayer(int i, Widget child) {
-    if (_previousIndex == null) return child;
-    final isIncoming = i == _index;
     return AnimatedBuilder(
       animation: _tabController,
       builder: (context, animatedChild) {
-        final t = _tabController.value;
-        final opacity = isIncoming ? t : 1 - t;
-        final dx = isIncoming ? (1 - t) * 6 * _direction : -t * 6 * _direction;
+        var opacity = 1.0;
+        var dx = 0.0;
+        if (_previousIndex != null && (i == _index || i == _previousIndex)) {
+          final isIncoming = i == _index;
+          final t = _tabController.value;
+          opacity = isIncoming ? t : 1 - t;
+          dx = isIncoming ? (1 - t) * 6 * _direction : -t * 6 * _direction;
+        }
         return Opacity(
           opacity: opacity,
           child: Transform.translate(offset: Offset(dx, 0), child: animatedChild),
@@ -206,9 +214,11 @@ class _NavShellState extends State<_NavShell> with SingleTickerProviderStateMixi
         children: [
           for (var i = 0; i < screens.length; i++)
             Positioned.fill(
-              child: i == _index || i == _previousIndex
-                  ? _tabLayer(i, screens[i])
-                  : Visibility(maintainState: true, visible: false, child: screens[i]),
+              child: Visibility(
+                maintainState: true,
+                visible: i == _index || i == _previousIndex,
+                child: _tabLayer(i, screens[i]),
+              ),
             ),
         ],
       ),

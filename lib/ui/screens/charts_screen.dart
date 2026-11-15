@@ -216,6 +216,7 @@ class _DurationBarChart extends StatefulWidget {
 
 class _DurationBarChartState extends State<_DurationBarChart> with SingleTickerProviderStateMixin {
   late AnimationController _controller;
+  bool _didStartInitialAnimation = false;
 
   int get _barCount => widget.range == _Range.week ? 7 : 30;
 
@@ -230,6 +231,14 @@ class _DurationBarChartState extends State<_DurationBarChart> with SingleTickerP
   void initState() {
     super.initState();
     _controller = AnimationController(vsync: this, duration: _totalDuration());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // MediaQuery isn't available yet in initState, so the first start happens here instead.
+    if (_didStartInitialAnimation) return;
+    _didStartInitialAnimation = true;
     if (reduceMotion(context)) {
       _controller.value = 1;
     } else {
@@ -452,6 +461,7 @@ class _BedtimeDurationChart extends StatefulWidget {
 
 class _BedtimeDurationChartState extends State<_BedtimeDurationChart> with SingleTickerProviderStateMixin {
   late AnimationController _controller;
+  bool _didStartInitialAnimation = false;
 
   Duration _totalDuration() {
     final dotsEnd = _BedtimeDurationChart._dotStagger * (widget.nights.length - 1) + _BedtimeDurationChart._dotDuration;
@@ -462,6 +472,14 @@ class _BedtimeDurationChartState extends State<_BedtimeDurationChart> with Singl
   void initState() {
     super.initState();
     _controller = AnimationController(vsync: this, duration: _totalDuration());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // MediaQuery isn't available yet in initState, so the first start happens here instead.
+    if (_didStartInitialAnimation) return;
+    _didStartInitialAnimation = true;
     if (reduceMotion(context)) {
       _controller.value = 1;
     } else {
