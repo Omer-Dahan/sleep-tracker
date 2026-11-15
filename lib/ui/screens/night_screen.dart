@@ -257,7 +257,6 @@ class _NightScreenState extends State<NightScreen> {
                     ),
                     const SizedBox(height: AppSpacing.xl),
                     Container(
-                      constraints: const BoxConstraints(minHeight: 420),
                       padding: const EdgeInsets.all(AppSpacing.lg),
                       decoration: BoxDecoration(
                         border: Border.all(color: cardBorder, width: 1),
