@@ -60,9 +60,13 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   Future<void> _initReminderPlanner() async {
     final prefs = await SharedPreferences.getInstance();
     final notifications = FlutterLocalNotificationsPlugin();
-    await notifications.initialize(
-      const InitializationSettings(android: AndroidInitializationSettings('ic_launcher')),
-    );
+    try {
+      await notifications.initialize(
+        const InitializationSettings(android: AndroidInitializationSettings('ic_notification')),
+      );
+    } catch (_) {
+      // A failed init must not crash the app; reminders just stay unavailable this session.
+    }
     final planner = ReminderPlanner(
       nightRepository: widget.nightRepository,
       notifications: notifications,
