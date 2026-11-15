@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -31,6 +32,7 @@ class _FixedUsageSource implements UsageSource {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() {
     sqfliteFfiInit();
     databaseFactory = databaseFactoryFfi;
@@ -39,6 +41,7 @@ void main() {
   late String dbPath;
 
   setUp(() async {
+    SharedPreferences.setMockInitialValues({});
     dbPath = p.join(await getDatabasesPath(), 'sheket.db');
     if (await File(dbPath).exists()) {
       await File(dbPath).delete();
@@ -52,6 +55,36 @@ void main() {
       await File(dbPath).delete();
     }
   });
+
+  test(
+    'learned shifts apply once to future predictions and never invert a night',
+    () async {
+      final now = DateTime.now();
+      final start = DateTime(now.year, now.month, now.day - 1, 23);
+      final end = DateTime(now.year, now.month, now.day, 6);
+      final source = _FixedUsageSource([
+        ScreenEvent(
+          type: ScreenEventType.screenNonInteractive,
+          timestamp: start,
+        ),
+        ScreenEvent(type: ScreenEventType.screenInteractive, timestamp: end),
+      ]);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt('offset_start_minutes', 15);
+      final repository = InMemoryNightRepository();
+      await repository.syncFromUsageSource(source, lookbackDays: 1);
+      await repository.syncFromUsageSource(source, lookbackDays: 1);
+      expect(
+        (await repository.latestNight())!.startUtc,
+        start.add(const Duration(minutes: 15)).toUtc(),
+      );
+      await prefs.setInt('offset_start_minutes', 600);
+      await repository.syncFromUsageSource(source, lookbackDays: 1);
+      final guarded = (await repository.latestNight())!;
+      expect(guarded.startUtc, start.toUtc());
+      expect(guarded.startUtc.isBefore(guarded.endUtc), isTrue);
+    },
+  );
 
   test('night-window filtering uses local hours for UTC events', () {
     final start = DateTime(2026, 1, 2, 20, 1);

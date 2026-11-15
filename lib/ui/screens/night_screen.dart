@@ -27,8 +27,8 @@ class CorrectionTracker {
   /// Records a correction of [delta] for [handle] ('start' or 'end'). If
   /// this completes a run of [maxHistory] corrections that all point the
   /// same direction and stay within [similarWindow] of each other, their
-  /// average is folded into a stored offset, which is returned so the
-  /// caller can apply it immediately; otherwise returns [Duration.zero].
+  /// average is folded into a stored offset, which is returned for future
+  /// predictions; otherwise returns [Duration.zero].
   Future<Duration> recordCorrection(String handle, Duration delta) async {
     if (delta == Duration.zero) return Duration.zero;
 
@@ -211,18 +211,17 @@ class _NightScreenState extends State<NightScreen> {
     final prefs = await SharedPreferences.getInstance();
     final tracker = CorrectionTracker(prefs);
 
-    var finalStart = _start;
-    var finalEnd = _end;
-
-    final startDelta = _start.difference(_originalStart);
-    final shiftFromStart = await tracker.recordCorrection('start', startDelta);
-    if (shiftFromStart != Duration.zero) {
-      finalStart = finalStart.add(shiftFromStart);
+    final finalStart = _start;
+    final finalEnd = _end;
+    if (!finalStart.isBefore(finalEnd)) {
+      setState(() => _saving = false);
+      return;
     }
 
+    final startDelta = _start.difference(_originalStart);
+    await tracker.recordCorrection('start', startDelta);
     final endDelta = _end.difference(_originalEnd);
-    final shiftFromEnd = await tracker.recordCorrection('end', endDelta);
-    if (shiftFromEnd != Duration.zero) finalEnd = finalEnd.add(shiftFromEnd);
+    await tracker.recordCorrection('end', endDelta);
 
     final corrected = startDelta != Duration.zero || endDelta != Duration.zero;
 

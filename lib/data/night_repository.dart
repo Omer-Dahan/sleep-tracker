@@ -1,5 +1,6 @@
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/models.dart';
 import '../core/sleep_algorithm.dart';
@@ -154,6 +155,13 @@ abstract class NightRepository {
     UsageSource source, {
     int lookbackDays = 30,
   }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final startOffset = Duration(
+      minutes: prefs.getInt("offset_start_minutes") ?? 0,
+    );
+    final endOffset = Duration(
+      minutes: prefs.getInt("offset_end_minutes") ?? 0,
+    );
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
 
@@ -168,11 +176,19 @@ abstract class NightRepository {
       final window = findSleepWindow(events);
       if (window == null) continue;
 
-      final awakenings = countAwakenings(events, window);
+      final predictedStart = window.start.add(startOffset);
+      final predictedEnd = window.end.add(endOffset);
+      final validPrediction = predictedStart.isBefore(predictedEnd);
+      final start = validPrediction ? predictedStart : window.start;
+      final end = validPrediction ? predictedEnd : window.end;
+      final awakenings = countAwakenings(
+        events,
+        SleepWindow(start: start, end: end),
+      );
 
       await upsertNight(
-        start: window.start,
-        end: window.end,
+        start: start,
+        end: end,
         awakenings: awakenings,
         overwriteCorrected: false,
       );
