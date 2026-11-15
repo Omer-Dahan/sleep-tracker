@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../../data/night_repository.dart';
 import '../strings.dart';
+import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import 'night_screen.dart';
 
@@ -198,7 +199,7 @@ class _ChartsContent extends StatelessWidget {
   }
 }
 
-class _DurationBarChart extends StatelessWidget {
+class _DurationBarChart extends StatefulWidget {
   const _DurationBarChart({required this.nights, required this.range, required this.repository});
 
   final List<Night> nights;
@@ -206,6 +207,64 @@ class _DurationBarChart extends StatelessWidget {
   final NightRepository repository;
 
   static const _weekdayLabels = ['א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ש'];
+  static const _barStagger = Duration(milliseconds: 30);
+  static const _staggerBarLimit = 14;
+
+  @override
+  State<_DurationBarChart> createState() => _DurationBarChartState();
+}
+
+class _DurationBarChartState extends State<_DurationBarChart> with SingleTickerProviderStateMixin {
+  late AnimationController _controller;
+
+  int get _barCount => widget.range == _Range.week ? 7 : 30;
+
+  bool get _grouped => _barCount > _DurationBarChart._staggerBarLimit;
+
+  Duration _totalDuration() {
+    if (_grouped) return AppDurations.route;
+    return AppDurations.route + _DurationBarChart._barStagger * (_barCount - 1);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(vsync: this, duration: _totalDuration());
+    if (reduceMotion(context)) {
+      _controller.value = 1;
+    } else {
+      _controller.forward();
+    }
+  }
+
+  @override
+  void didUpdateWidget(_DurationBarChart oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.range != widget.range || oldWidget.nights != widget.nights) {
+      _controller.duration = _totalDuration();
+      if (reduceMotion(context)) {
+        _controller.value = 1;
+      } else {
+        _controller.forward(from: 0);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  double _progressFor(int index) {
+    if (_grouped) return AppCurves.enter.transform(_controller.value);
+    final totalMs = _totalDuration().inMilliseconds.toDouble();
+    final startMs = _DurationBarChart._barStagger.inMilliseconds * index;
+    final endMs = startMs + AppDurations.route.inMilliseconds;
+    final elapsedMs = _controller.value * totalMs;
+    final t = ((elapsedMs - startMs) / (endMs - startMs)).clamp(0.0, 1.0);
+    return AppCurves.enter.transform(t);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -213,14 +272,14 @@ class _DurationBarChart extends StatelessWidget {
     final barColor = Theme.of(context).brightness == Brightness.dark ? AppColorsDark.terracotta : AppColorsLight.terracotta;
     final gridColor = Theme.of(context).brightness == Brightness.dark ? AppColorsDark.cardBorder : AppColorsLight.cardBorder;
 
-    final days = range == _Range.week ? 7 : 30;
+    final days = widget.range == _Range.week ? 7 : 30;
     final today = DateTime.now();
     final dates = List.generate(
       days,
       (i) => DateTime(today.year, today.month, today.day).subtract(Duration(days: days - 1 - i)),
     );
     final nightsByDay = dates.map((day) {
-      return nights.where((n) {
+      return widget.nights.where((n) {
         final start = n.startUtc.toLocal();
         return start.year == day.year && start.month == day.month && start.day == day.day;
       }).firstOrNull;
@@ -228,6 +287,7 @@ class _DurationBarChart extends StatelessWidget {
     final hoursByDay = nightsByDay.map((n) => n != null ? n.duration.inMinutes / 60 : null).toList();
 
     final maxHours = hoursByDay.whereType<double>().fold<double>(1, (max, h) => h > max ? h : max);
+    final reduced = reduceMotion(context);
 
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -240,22 +300,32 @@ class _DurationBarChart extends StatelessWidget {
             final night = nightsByDay[index];
             if (night == null) return;
             Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => NightScreen(night: night, repository: repository)),
+              MaterialPageRoute(builder: (_) => NightScreen(night: night, repository: widget.repository)),
             );
           },
-          child: CustomPaint(
-            size: Size(constraints.maxWidth, constraints.maxHeight),
-            painter: _BarChartPainter(
-              values: hoursByDay,
-              maxValue: maxHours,
-              barColor: barColor,
-              gridColor: gridColor,
-              labelStyle: Theme.of(context).textTheme.bodySmall?.copyWith(color: colorScheme.onSurface.withValues(alpha: 0.6)) ??
-                  const TextStyle(),
-              labelFor: range == _Range.week
-                  ? (i) => _weekdayLabels[dates[i].weekday % 7]
-                  : (i) => dates[i].day % 5 == 0 ? '${dates[i].day}' : '',
-            ),
+          child: AnimatedBuilder(
+            animation: _controller,
+            builder: (context, _) {
+              final progress = reduced
+                  ? List.filled(hoursByDay.length, 1.0)
+                  : List.generate(hoursByDay.length, _progressFor);
+              return CustomPaint(
+                size: Size(constraints.maxWidth, constraints.maxHeight),
+                painter: _BarChartPainter(
+                  values: hoursByDay,
+                  maxValue: maxHours,
+                  barColor: barColor,
+                  gridColor: gridColor,
+                  progress: progress,
+                  labelStyle:
+                      Theme.of(context).textTheme.bodySmall?.copyWith(color: colorScheme.onSurface.withValues(alpha: 0.6)) ??
+                          const TextStyle(),
+                  labelFor: widget.range == _Range.week
+                      ? (i) => _DurationBarChart._weekdayLabels[dates[i].weekday % 7]
+                      : (i) => dates[i].day % 5 == 0 ? '${dates[i].day}' : '',
+                ),
+              );
+            },
           ),
         );
       },
@@ -271,6 +341,7 @@ class _BarChartPainter extends CustomPainter {
     required this.gridColor,
     required this.labelStyle,
     required this.labelFor,
+    required this.progress,
   });
 
   final List<double?> values;
@@ -279,6 +350,7 @@ class _BarChartPainter extends CustomPainter {
   final Color gridColor;
   final TextStyle labelStyle;
   final String Function(int index) labelFor;
+  final List<double> progress;
 
   static String _formatHours(double hours) {
     final totalMinutes = (hours * 60).round();
@@ -330,7 +402,8 @@ class _BarChartPainter extends CustomPainter {
       final value = values[i];
       final slotCenter = chartLeft + slotWidth * i + slotWidth / 2;
       if (value != null) {
-        final barHeight = axisMax == 0 ? 0.0 : (value / axisMax) * chartHeight;
+        final fullBarHeight = axisMax == 0 ? 0.0 : (value / axisMax) * chartHeight;
+        final barHeight = fullBarHeight * progress[i];
         final rect = Rect.fromLTWH(slotCenter - barWidth / 2, chartBottom - barHeight, barWidth, barHeight);
         canvas.drawRRect(RRect.fromRectAndRadius(rect, const Radius.circular(3)), barPaint);
 
@@ -357,14 +430,78 @@ class _BarChartPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _BarChartPainter oldDelegate) {
-    return oldDelegate.values != values || oldDelegate.maxValue != maxValue || oldDelegate.barColor != barColor;
+    return oldDelegate.values != values ||
+        oldDelegate.maxValue != maxValue ||
+        oldDelegate.barColor != barColor ||
+        oldDelegate.progress != progress;
   }
 }
 
-class _BedtimeDurationChart extends StatelessWidget {
+class _BedtimeDurationChart extends StatefulWidget {
   const _BedtimeDurationChart({required this.nights});
 
   final List<Night> nights;
+
+  static const _lineDuration = Duration(milliseconds: 400);
+  static const _dotDuration = Duration(milliseconds: 300);
+  static const _dotStagger = Duration(milliseconds: 20);
+
+  @override
+  State<_BedtimeDurationChart> createState() => _BedtimeDurationChartState();
+}
+
+class _BedtimeDurationChartState extends State<_BedtimeDurationChart> with SingleTickerProviderStateMixin {
+  late AnimationController _controller;
+
+  Duration _totalDuration() {
+    final dotsEnd = _BedtimeDurationChart._dotStagger * (widget.nights.length - 1) + _BedtimeDurationChart._dotDuration;
+    return dotsEnd > _BedtimeDurationChart._lineDuration ? dotsEnd : _BedtimeDurationChart._lineDuration;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(vsync: this, duration: _totalDuration());
+    if (reduceMotion(context)) {
+      _controller.value = 1;
+    } else {
+      _controller.forward();
+    }
+  }
+
+  @override
+  void didUpdateWidget(_BedtimeDurationChart oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.nights != widget.nights) {
+      _controller.duration = _totalDuration();
+      if (reduceMotion(context)) {
+        _controller.value = 1;
+      } else {
+        _controller.forward(from: 0);
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  double _lineProgress() {
+    final totalMs = _totalDuration().inMilliseconds;
+    final t = (_controller.value * totalMs) / _BedtimeDurationChart._lineDuration.inMilliseconds;
+    return AppCurves.enter.transform(t.clamp(0.0, 1.0));
+  }
+
+  double _dotProgress(int index) {
+    final totalMs = _totalDuration().inMilliseconds.toDouble();
+    final startMs = _BedtimeDurationChart._dotStagger.inMilliseconds * index;
+    final endMs = startMs + _BedtimeDurationChart._dotDuration.inMilliseconds;
+    final elapsedMs = _controller.value * totalMs;
+    final t = ((elapsedMs - startMs) / (endMs - startMs)).clamp(0.0, 1.0);
+    return AppCurves.enter.transform(t);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -372,7 +509,7 @@ class _BedtimeDurationChart extends StatelessWidget {
     final dotColor = Theme.of(context).brightness == Brightness.dark ? AppColorsDark.pine : AppColorsLight.pine;
     final gridColor = Theme.of(context).brightness == Brightness.dark ? AppColorsDark.cardBorder : AppColorsLight.cardBorder;
 
-    final points = nights.map((n) {
+    final points = widget.nights.map((n) {
       final bedtime = n.startUtc.toLocal();
       // Hours after 18:00, wrapping past midnight, so a 20:00-08:00 range maps to 0-14.
       final hourOfEvening = (bedtime.hour - 18) % 24 + bedtime.minute / 60;
@@ -382,6 +519,7 @@ class _BedtimeDurationChart extends StatelessWidget {
     final averageX = points.isEmpty ? null : points.fold<double>(0, (sum, p) => sum + p.x) / points.length;
     final labelStyle = Theme.of(context).textTheme.bodySmall?.copyWith(color: colorScheme.onSurface.withValues(alpha: 0.6)) ??
         const TextStyle();
+    final reduced = reduceMotion(context);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -389,15 +527,24 @@ class _BedtimeDurationChart extends StatelessWidget {
         Expanded(
           child: LayoutBuilder(
             builder: (context, constraints) {
-              return CustomPaint(
-                size: Size(constraints.maxWidth, constraints.maxHeight),
-                painter: _ScatterChartPainter(
-                  points: points,
-                  averageX: averageX,
-                  dotColor: dotColor,
-                  gridColor: gridColor,
-                  labelStyle: labelStyle,
-                ),
+              return AnimatedBuilder(
+                animation: _controller,
+                builder: (context, _) {
+                  final dotProgress = reduced ? List.filled(points.length, 1.0) : List.generate(points.length, _dotProgress);
+                  final lineProgress = reduced ? 1.0 : _lineProgress();
+                  return CustomPaint(
+                    size: Size(constraints.maxWidth, constraints.maxHeight),
+                    painter: _ScatterChartPainter(
+                      points: points,
+                      averageX: averageX,
+                      dotColor: dotColor,
+                      gridColor: gridColor,
+                      labelStyle: labelStyle,
+                      dotProgress: dotProgress,
+                      lineProgress: lineProgress,
+                    ),
+                  );
+                },
               );
             },
           ),
@@ -423,6 +570,8 @@ class _ScatterChartPainter extends CustomPainter {
     required this.dotColor,
     required this.gridColor,
     required this.labelStyle,
+    required this.dotProgress,
+    required this.lineProgress,
   });
 
   final List<_ScatterPoint> points;
@@ -430,6 +579,8 @@ class _ScatterChartPainter extends CustomPainter {
   final Color dotColor;
   final Color gridColor;
   final TextStyle labelStyle;
+  final List<double> dotProgress;
+  final double lineProgress;
 
   static const _maxX = 14.0; // 18:00 through 08:00 the next day.
   static const _minSpan = 4.0;
@@ -489,10 +640,12 @@ class _ScatterChartPainter extends CustomPainter {
     }
 
     if (averageX != null) {
+      final targetX = xFor(averageX!);
+      // Slides in from the chart's right edge to its final position, matching the RTL reading direction.
+      final x = targetX + (chartWidth - targetX) * (1 - lineProgress);
       final dashPaint = Paint()
         ..color = dotColor.withValues(alpha: 0.6)
         ..strokeWidth = 1.5;
-      final x = xFor(averageX!);
       const dashHeight = 4.0;
       const gap = 3.0;
       var y = chartTop;
@@ -511,11 +664,14 @@ class _ScatterChartPainter extends CustomPainter {
       );
     }
 
-    final dotPaint = Paint()..color = dotColor;
-    for (final point in points) {
+    for (var i = 0; i < points.length; i++) {
+      final point = points[i];
+      final progress = dotProgress[i];
       final dx = xFor(point.x);
       final dy = chartTop + chartHeight - (point.y / maxY) * chartHeight;
-      canvas.drawCircle(Offset(dx, dy), 4, dotPaint);
+      final scale = 0.9 + 0.1 * progress;
+      final dotPaint = Paint()..color = dotColor.withValues(alpha: dotColor.a * progress);
+      canvas.drawCircle(Offset(dx, dy), 4 * scale, dotPaint);
     }
 
     final tickStep = domainWidth <= 6 ? 1.0 : (domainWidth <= 10 ? 2.0 : 4.0);
@@ -537,6 +693,10 @@ class _ScatterChartPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _ScatterChartPainter oldDelegate) {
-    return oldDelegate.points != points || oldDelegate.averageX != averageX || oldDelegate.dotColor != dotColor;
+    return oldDelegate.points != points ||
+        oldDelegate.averageX != averageX ||
+        oldDelegate.dotColor != dotColor ||
+        oldDelegate.dotProgress != dotProgress ||
+        oldDelegate.lineProgress != lineProgress;
   }
 }
