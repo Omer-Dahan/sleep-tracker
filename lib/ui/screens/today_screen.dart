@@ -336,7 +336,10 @@ class _NightOpenRow extends StatelessWidget {
                 ],
               ),
             ),
-            Icon(Icons.chevron_left, color: muted),
+            Directionality(
+              textDirection: TextDirection.ltr,
+              child: Icon(Icons.chevron_left, color: muted),
+            ),
           ],
         ),
       ),
