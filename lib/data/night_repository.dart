@@ -5,6 +5,15 @@ import '../core/models.dart';
 import '../core/sleep_algorithm.dart';
 import '../core/usage_source.dart';
 
+String sleepDateKey(DateTime start) {
+  final date = DateTime(
+    start.year,
+    start.month,
+    start.day - (start.hour < 12 ? 1 : 0),
+  );
+  return '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+}
+
 /// A single night's sleep window, as persisted to storage.
 class Night {
   const Night({
@@ -26,30 +35,39 @@ class Night {
   Duration get duration => endUtc.difference(startUtc);
 
   Night copyWith({int? id, bool? corrected}) => Night(
-        id: id ?? this.id,
-        startUtc: startUtc,
-        endUtc: endUtc,
-        awakenings: awakenings,
-        corrected: corrected ?? this.corrected,
-        createdAt: createdAt,
-      );
+    id: id ?? this.id,
+    startUtc: startUtc,
+    endUtc: endUtc,
+    awakenings: awakenings,
+    corrected: corrected ?? this.corrected,
+    createdAt: createdAt,
+  );
 
   Map<String, Object?> _toRow() => {
-        'start_utc': startUtc.toUtc().millisecondsSinceEpoch,
-        'end_utc': endUtc.toUtc().millisecondsSinceEpoch,
-        'awakenings': awakenings,
-        'corrected': corrected ? 1 : 0,
-        'created_at': createdAt.toUtc().millisecondsSinceEpoch,
-      };
+    'start_utc': startUtc.toUtc().millisecondsSinceEpoch,
+    'end_utc': endUtc.toUtc().millisecondsSinceEpoch,
+    'awakenings': awakenings,
+    'corrected': corrected ? 1 : 0,
+    'created_at': createdAt.toUtc().millisecondsSinceEpoch,
+  };
 
   static Night _fromRow(Map<String, Object?> row) => Night(
-        id: row['id'] as int?,
-        startUtc: DateTime.fromMillisecondsSinceEpoch(row['start_utc']! as int, isUtc: true),
-        endUtc: DateTime.fromMillisecondsSinceEpoch(row['end_utc']! as int, isUtc: true),
-        awakenings: row['awakenings']! as int,
-        corrected: (row['corrected']! as int) != 0,
-        createdAt: DateTime.fromMillisecondsSinceEpoch(row['created_at']! as int, isUtc: true),
-      );
+    id: row['id'] as int?,
+    startUtc: DateTime.fromMillisecondsSinceEpoch(
+      row['start_utc']! as int,
+      isUtc: true,
+    ),
+    endUtc: DateTime.fromMillisecondsSinceEpoch(
+      row['end_utc']! as int,
+      isUtc: true,
+    ),
+    awakenings: row['awakenings']! as int,
+    corrected: (row['corrected']! as int) != 0,
+    createdAt: DateTime.fromMillisecondsSinceEpoch(
+      row['created_at']! as int,
+      isUtc: true,
+    ),
+  );
 }
 
 /// A screen-off to screen-on segment that makes up part of a [Night].
@@ -68,10 +86,15 @@ class NightSegment {
 /// split boundary already handled by [findSleepWindow] and are not counted.
 /// A run left open by a missing trailing screen-off is not counted.
 int countAwakenings(List<ScreenEvent> events, SleepWindow window) {
-  final inWindow = events
-      .where((e) => e.timestamp.isAfter(window.start) && e.timestamp.isBefore(window.end))
-      .toList()
-    ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
+  final inWindow =
+      events
+          .where(
+            (e) =>
+                e.timestamp.isAfter(window.start) &&
+                e.timestamp.isBefore(window.end),
+          )
+          .toList()
+        ..sort((a, b) => a.timestamp.compareTo(b.timestamp));
 
   var count = 0;
   DateTime? runStart;
@@ -105,7 +128,7 @@ abstract class NightRepository {
   /// All nights whose start is on or after [since], ordered oldest-first.
   Future<List<Night>> nightsSince(DateTime since);
 
-  /// Inserts or replaces the night covering [start]'s calendar date.
+  /// Inserts or replaces the night covering [start]'s noon-to-noon sleep date.
   ///
   /// If [overwriteCorrected] is false and the existing night for that date
   /// has already been marked [Night.corrected], the existing night is
@@ -124,12 +147,17 @@ abstract class NightRepository {
 
   /// Reads [lookbackDays] of usage events day by day, runs [findSleepWindow]
   /// on each day, and upserts whatever nights are found.
-  Future<void> syncFromUsageSource(UsageSource source, {int lookbackDays = 30}) async {
+  Future<void> syncFromUsageSource(
+    UsageSource source, {
+    int lookbackDays = 30,
+  }) async {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
 
     for (var i = lookbackDays; i >= 0; i--) {
-      final dayStart = today.subtract(Duration(days: i)).add(const Duration(hours: 12));
+      final dayStart = today
+          .subtract(Duration(days: i))
+          .add(const Duration(hours: 12));
       final dayEnd = dayStart.add(const Duration(hours: 24));
       final events = await source.queryEvents(dayStart, dayEnd);
       if (events.isEmpty) continue;
@@ -167,11 +195,40 @@ class SqfliteNightRepository extends NightRepository {
     final path = p.join(dir, 'sheket.db');
     final db = await openDatabase(
       path,
-      version: 1,
+      version: 2,
+      onUpgrade: (db, oldVersion, newVersion) async {
+        await db.execute("ALTER TABLE nights ADD COLUMN sleep_date TEXT");
+        final rows = await db.query(
+          "nights",
+          orderBy: "corrected DESC, id DESC",
+        );
+        final seen = <String>{};
+        for (final row in rows) {
+          final key = sleepDateKey(
+            DateTime.fromMillisecondsSinceEpoch(row["start_utc"]! as int),
+          );
+          final id = row["id"]! as int;
+          if (seen.add(key)) {
+            await db.update(
+              "nights",
+              {"sleep_date": key},
+              where: "id = ?",
+              whereArgs: [id],
+            );
+          } else {
+            await db.delete("segments", where: "night_id = ?", whereArgs: [id]);
+            await db.delete("nights", where: "id = ?", whereArgs: [id]);
+          }
+        }
+        await db.execute(
+          "CREATE UNIQUE INDEX nights_sleep_date ON nights(sleep_date)",
+        );
+      },
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE nights (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
+            sleep_date TEXT NOT NULL UNIQUE,
             start_utc INTEGER NOT NULL,
             end_utc INTEGER NOT NULL,
             awakenings INTEGER NOT NULL,
@@ -224,10 +281,18 @@ class SqfliteNightRepository extends NightRepository {
       orderBy: 'start_utc ASC',
     );
     return rows
-        .map((row) => NightSegment(
-              startUtc: DateTime.fromMillisecondsSinceEpoch(row['start_utc']! as int, isUtc: true),
-              endUtc: DateTime.fromMillisecondsSinceEpoch(row['end_utc']! as int, isUtc: true),
-            ))
+        .map(
+          (row) => NightSegment(
+            startUtc: DateTime.fromMillisecondsSinceEpoch(
+              row['start_utc']! as int,
+              isUtc: true,
+            ),
+            endUtc: DateTime.fromMillisecondsSinceEpoch(
+              row['end_utc']! as int,
+              isUtc: true,
+            ),
+          ),
+        )
         .toList();
   }
 
@@ -241,9 +306,7 @@ class SqfliteNightRepository extends NightRepository {
     bool overwriteCorrected = true,
   }) async {
     final db = await _open();
-    final localDate = DateTime(start.year, start.month, start.day);
-    final dayStart = localDate.toUtc().millisecondsSinceEpoch;
-    final dayEnd = localDate.add(const Duration(days: 1)).toUtc().millisecondsSinceEpoch;
+    final key = sleepDateKey(start);
 
     final night = Night(
       startUtc: start,
@@ -256,8 +319,8 @@ class SqfliteNightRepository extends NightRepository {
     return db.transaction<Night>((txn) async {
       final existing = await txn.query(
         'nights',
-        where: 'start_utc >= ? AND start_utc < ?',
-        whereArgs: [dayStart, dayEnd],
+        where: 'sleep_date = ?',
+        whereArgs: [key],
         limit: 1,
       );
 
@@ -268,10 +331,15 @@ class SqfliteNightRepository extends NightRepository {
           return existingNight;
         }
         id = existingNight.id!;
-        await txn.update('nights', night._toRow(), where: 'id = ?', whereArgs: [id]);
+        await txn.update(
+          'nights',
+          {...night._toRow(), 'sleep_date': key},
+          where: 'id = ?',
+          whereArgs: [id],
+        );
         await txn.delete('segments', where: 'night_id = ?', whereArgs: [id]);
       } else {
-        id = await txn.insert('nights', night._toRow());
+        id = await txn.insert('nights', {...night._toRow(), 'sleep_date': key});
       }
 
       for (final segment in segments) {
@@ -321,11 +389,9 @@ class InMemoryNightRepository extends NightRepository {
     bool corrected = false,
     bool overwriteCorrected = true,
   }) async {
-    final localDate = DateTime(start.year, start.month, start.day);
-    final index = _nights.indexWhere((n) {
-      final d = DateTime(n.startUtc.year, n.startUtc.month, n.startUtc.day);
-      return d == localDate;
-    });
+    final index = _nights.indexWhere(
+      (n) => sleepDateKey(n.startUtc) == sleepDateKey(start),
+    );
 
     if (index >= 0 && _nights[index].corrected && !overwriteCorrected) {
       return _nights[index];
