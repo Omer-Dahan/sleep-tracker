@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../data/night_repository.dart';
 import '../theme/motion.dart';
 import '../theme/tokens.dart';
+import 'timeline_layout.dart';
 
 /// Tracks recent start/end corrections in shared_preferences and, once three
 /// similar corrections (same direction, within 15 minutes of each other)
@@ -117,21 +118,11 @@ class _NightScreenState extends State<NightScreen> {
 
   bool get _isEmptySelection => _end.difference(_start) <= _minSelection;
 
-  Duration get _rangeTotal => _rangeEnd.difference(_rangeStart);
+  double _fractionOf(DateTime time) =>
+      fractionOfTime(time, _rangeStart, _rangeEnd);
 
-  double _fractionOf(DateTime time) {
-    final total = _rangeTotal.inMilliseconds;
-    if (total == 0) return 0;
-    final offset = time.difference(_rangeStart).inMilliseconds;
-    return (offset / total).clamp(0.0, 1.0);
-  }
-
-  DateTime _timeAtFraction(double fraction) {
-    final clamped = fraction.clamp(0.0, 1.0);
-    return _rangeStart.add(
-      Duration(milliseconds: (_rangeTotal.inMilliseconds * clamped).round()),
-    );
-  }
+  DateTime _timeAtFraction(double fraction) =>
+      timeAtFraction(fraction, _rangeStart, _rangeEnd);
 
   void _dragStart(double deltaFraction) {
     setState(() {
@@ -190,22 +181,8 @@ class _NightScreenState extends State<NightScreen> {
     return marks;
   }
 
-  List<NightSegment> get _screenOnBlocks {
-    final sorted = [..._segments]
-      ..sort((a, b) => a.startUtc.compareTo(b.startUtc));
-    final blocks = <NightSegment>[];
-    var cursor = _rangeStart;
-    for (final segment in sorted) {
-      if (segment.startUtc.isAfter(cursor)) {
-        blocks.add(NightSegment(startUtc: cursor, endUtc: segment.startUtc));
-      }
-      if (segment.endUtc.isAfter(cursor)) cursor = segment.endUtc;
-    }
-    if (_rangeEnd.isAfter(cursor)) {
-      blocks.add(NightSegment(startUtc: cursor, endUtc: _rangeEnd));
-    }
-    return blocks;
-  }
+  List<NightSegment> get _screenOnBlocks =>
+      screenOnBlocksFor(_segments, _rangeStart, _rangeEnd);
 
   Future<void> _save() async {
     setState(() {
@@ -887,9 +864,13 @@ class _TimelinePainter extends CustomPainter {
       const Radius.circular(AppRadii.card),
     );
 
-    final background = Paint()
-      ..color = AppColorsLight.cardBorder.withValues(alpha: 0.5);
+    final background = Paint()..color = AppColorsLight.paper;
     canvas.drawRRect(trackRRect, background);
+    final border = Paint()
+      ..color = AppColorsLight.cardBorder
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1;
+    canvas.drawRRect(trackRRect.deflate(0.5), border);
 
     final selectionPaint = Paint()
       ..color = AppColorsLight.pine.withValues(alpha: 0.35);
@@ -901,18 +882,19 @@ class _TimelinePainter extends CustomPainter {
     );
     canvas.drawRect(selectionRect, selectionPaint);
 
+    // Only the parts of each screen-on block that fall outside the sleep
+    // selection are painted as terracotta bands; the part that overlaps the
+    // selection is represented by a thin awakening mark instead.
     final screenOnPaint = Paint()..color = AppColorsLight.terracotta;
     for (final (startFraction, endFraction) in screenOnFractions) {
-      final rect = Rect.fromLTWH(
-        startFraction * size.width,
-        size.height * 0.3,
-        math.max(2.0, (endFraction - startFraction) * size.width),
-        size.height * 0.4,
-      );
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(rect, const Radius.circular(4)),
-        screenOnPaint,
-      );
+      final preEnd = math.min(endFraction, selectionStartFraction);
+      if (startFraction < preEnd) {
+        _drawScreenOnBand(canvas, screenOnPaint, startFraction, preEnd, size);
+      }
+      final postStart = math.max(startFraction, selectionEndFraction);
+      if (postStart < endFraction) {
+        _drawScreenOnBand(canvas, screenOnPaint, postStart, endFraction, size);
+      }
     }
 
     final awakeningPaint = Paint()..color = AppColorsLight.terracotta;
@@ -928,6 +910,25 @@ class _TimelinePainter extends CustomPainter {
         awakeningPaint,
       );
     }
+  }
+
+  void _drawScreenOnBand(
+    Canvas canvas,
+    Paint paint,
+    double startFraction,
+    double endFraction,
+    Size size,
+  ) {
+    final rect = Rect.fromLTWH(
+      startFraction * size.width,
+      size.height * 0.3,
+      math.max(2.0, (endFraction - startFraction) * size.width),
+      size.height * 0.4,
+    );
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(rect, const Radius.circular(4)),
+      paint,
+    );
   }
 
   @override
