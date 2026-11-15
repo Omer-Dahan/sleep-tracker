@@ -1,8 +1,6 @@
 package com.omer.sheket
 
 import android.app.AppOpsManager
-import android.app.usage.UsageEvents
-import android.app.usage.UsageStatsManager
 import android.content.Intent
 import android.os.Process
 import android.provider.Settings
@@ -31,6 +29,11 @@ class MainActivity : FlutterActivity() {
 
     private var pendingNights: List<Pair<Long, Long>>? = null
     private var pendingResult: MethodChannel.Result? = null
+
+    override fun onCreate(savedInstanceState: android.os.Bundle?) {
+        super.onCreate(savedInstanceState)
+        SleepCaptureScheduler.schedule(this)
+    }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
@@ -142,24 +145,8 @@ class MainActivity : FlutterActivity() {
         return mode == AppOpsManager.MODE_ALLOWED
     }
 
-    private fun queryScreenEvents(startMs: Long, endMs: Long): List<Map<String, Any>> {
-        val usageStatsManager = getSystemService(USAGE_STATS_SERVICE) as UsageStatsManager
-        val events = usageStatsManager.queryEvents(startMs, endMs)
-        val result = mutableListOf<Map<String, Any>>()
-        val event = UsageEvents.Event()
-        while (events.hasNextEvent()) {
-            events.getNextEvent(event)
-            val type = when (event.eventType) {
-                UsageEvents.Event.DEVICE_SHUTDOWN -> "DEVICE_SHUTDOWN"
-                UsageEvents.Event.SCREEN_INTERACTIVE -> "SCREEN_INTERACTIVE"
-                UsageEvents.Event.SCREEN_NON_INTERACTIVE -> "SCREEN_NON_INTERACTIVE"
-                UsageEvents.Event.KEYGUARD_SHOWN -> "KEYGUARD_SHOWN"
-                UsageEvents.Event.KEYGUARD_HIDDEN -> "KEYGUARD_HIDDEN"
-                else -> null
-            } ?: continue
-            result.add(mapOf("type" to type, "ts" to event.timeStamp))
+    private fun queryScreenEvents(startMs: Long, endMs: Long): List<Map<String, Any>> =
+        UsageEventsReader.query(this, startMs, endMs).map { event ->
+            mapOf("type" to event.type.name, "ts" to event.timestampMs)
         }
-        result.sortBy { it["ts"] as Long }
-        return result
-    }
 }
