@@ -1,9 +1,12 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../data/night_repository.dart';
+import '../theme/motion.dart';
 import '../theme/tokens.dart';
 
 /// Tracks recent start/end corrections in shared_preferences and, once three
@@ -111,6 +114,8 @@ class _NightScreenState extends State<NightScreen> {
       });
     }
   }
+
+  bool get _isEmptySelection => _end.difference(_start) <= _minSelection;
 
   Duration get _rangeTotal => _rangeEnd.difference(_rangeStart);
 
@@ -293,27 +298,45 @@ class _NightScreenState extends State<NightScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                _Timeline(
-                                  rangeStart: _rangeStart,
-                                  rangeEnd: _rangeEnd,
-                                  start: _start,
-                                  end: _end,
-                                  screenOnBlocks: _screenOnBlocks,
-                                  awakeningMarks: _awakeningMarks,
-                                  draggingStart: _draggingStart,
-                                  draggingEnd: _draggingEnd,
-                                  fractionOf: _fractionOf,
-                                  onDragStart: _dragStart,
-                                  onDragEnd: _dragEnd,
-                                  onDragStartBegin: () =>
-                                      setState(() => _draggingStart = true),
-                                  onDragStartEnd: () =>
-                                      setState(() => _draggingStart = false),
-                                  onDragEndBegin: () =>
-                                      setState(() => _draggingEnd = true),
-                                  onDragEndEnd: () =>
-                                      setState(() => _draggingEnd = false),
-                                  onTapScreenOnBlock: _markNotAsleep,
+                                AnimatedSwitcher(
+                                  duration: reduceMotion(context)
+                                      ? Duration.zero
+                                      : const Duration(milliseconds: 240),
+                                  switchInCurve: AppCurves.standard,
+                                  switchOutCurve: AppCurves.standard,
+                                  child: _isEmptySelection
+                                      ? const _EmptyTimelineState(
+                                          key: ValueKey('timeline-empty'),
+                                        )
+                                      : _Timeline(
+                                          key: const ValueKey(
+                                            'timeline-active',
+                                          ),
+                                          rangeStart: _rangeStart,
+                                          rangeEnd: _rangeEnd,
+                                          start: _start,
+                                          end: _end,
+                                          screenOnBlocks: _screenOnBlocks,
+                                          awakeningMarks: _awakeningMarks,
+                                          draggingStart: _draggingStart,
+                                          draggingEnd: _draggingEnd,
+                                          fractionOf: _fractionOf,
+                                          onDragStart: _dragStart,
+                                          onDragEnd: _dragEnd,
+                                          onDragStartBegin: () => setState(
+                                            () => _draggingStart = true,
+                                          ),
+                                          onDragStartEnd: () => setState(
+                                            () => _draggingStart = false,
+                                          ),
+                                          onDragEndBegin: () => setState(
+                                            () => _draggingEnd = true,
+                                          ),
+                                          onDragEndEnd: () => setState(
+                                            () => _draggingEnd = false,
+                                          ),
+                                          onTapScreenOnBlock: _markNotAsleep,
+                                        ),
                                 ),
                                 const SizedBox(height: AppSpacing.sm),
                                 _HourTicks(
@@ -346,31 +369,47 @@ class _NightScreenState extends State<NightScreen> {
                                   ),
                                 ),
                                 const SizedBox(height: AppSpacing.md),
-                                FilledButton(
-                                  onPressed: (_saving || unchanged)
-                                      ? null
-                                      : _save,
-                                  child: _saving
-                                      ? const SizedBox(
-                                          height: 18,
-                                          width: 18,
-                                          child: CircularProgressIndicator(
-                                            strokeWidth: 2,
-                                          ),
-                                        )
-                                      : const Row(
-                                          mainAxisAlignment:
-                                              MainAxisAlignment.center,
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Icon(
-                                              Icons.check_circle_outline,
-                                              size: 18,
+                                AnimatedOpacity(
+                                  duration: reduceMotion(context)
+                                      ? Duration.zero
+                                      : AppDurations.base,
+                                  curve: AppCurves.standard,
+                                  opacity: (_saving || unchanged) ? 0.5 : 1.0,
+                                  child: FilledButton(
+                                    onPressed: (_saving || unchanged)
+                                        ? null
+                                        : _save,
+                                    child: AnimatedSwitcher(
+                                      duration: reduceMotion(context)
+                                          ? Duration.zero
+                                          : AppDurations.base,
+                                      switchInCurve: AppCurves.standard,
+                                      switchOutCurve: AppCurves.standard,
+                                      child: _saving
+                                          ? const SizedBox(
+                                              key: ValueKey('saving'),
+                                              height: 18,
+                                              width: 18,
+                                              child: CircularProgressIndicator(
+                                                strokeWidth: 2,
+                                              ),
+                                            )
+                                          : const Row(
+                                              key: ValueKey('save-label'),
+                                              mainAxisAlignment:
+                                                  MainAxisAlignment.center,
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Icon(
+                                                  Icons.check_circle_outline,
+                                                  size: 18,
+                                                ),
+                                                SizedBox(width: AppSpacing.sm),
+                                                Text('שמירת תיקון'),
+                                              ],
                                             ),
-                                            SizedBox(width: AppSpacing.sm),
-                                            Text('שמירת תיקון'),
-                                          ],
-                                        ),
+                                    ),
+                                  ),
                                 ),
                                 if (_savedMessage != null) ...[
                                   const SizedBox(height: AppSpacing.md),
@@ -469,6 +508,7 @@ String _nightHeaderLabel(DateTime utc) {
 
 class _Timeline extends StatelessWidget {
   const _Timeline({
+    super.key,
     required this.rangeStart,
     required this.rangeEnd,
     required this.start,
@@ -606,15 +646,19 @@ class _HandleLabel extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Text(
-      text,
-      textAlign: TextAlign.center,
-      style: Theme.of(context).textTheme.labelMedium,
+    return AnimatedSwitcher(
+      duration: reduceMotion(context) ? Duration.zero : AppDurations.fast,
+      child: Text(
+        text,
+        key: ValueKey(text),
+        textAlign: TextAlign.center,
+        style: Theme.of(context).textTheme.labelMedium,
+      ),
     );
   }
 }
 
-class _Handle extends StatelessWidget {
+class _Handle extends StatefulWidget {
   const _Handle({
     required this.onDrag,
     required this.onDragStart,
@@ -626,26 +670,98 @@ class _Handle extends StatelessWidget {
   final VoidCallback onDragEnd;
 
   @override
+  State<_Handle> createState() => _HandleState();
+}
+
+class _HandleState extends State<_Handle> with SingleTickerProviderStateMixin {
+  late final AnimationController _scaleController;
+
+  @override
+  void initState() {
+    super.initState();
+    _scaleController = AnimationController(vsync: this);
+  }
+
+  @override
+  void dispose() {
+    _scaleController.dispose();
+    super.dispose();
+  }
+
+  void _grab() {
+    widget.onDragStart();
+    HapticFeedback.lightImpact();
+    if (reduceMotion(context)) {
+      _scaleController.value = 1;
+    } else {
+      _scaleController.animateWith(
+        SpringSimulation(gestureSpring, _scaleController.value, 1, 0),
+      );
+    }
+  }
+
+  void _release() {
+    widget.onDragEnd();
+    if (reduceMotion(context)) {
+      _scaleController.value = 0;
+    } else {
+      _scaleController.animateTo(
+        0,
+        duration: AppDurations.base,
+        curve: AppCurves.standard,
+      );
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final color = Theme.of(context).brightness == Brightness.dark
         ? AppColorsDark.terracotta
         : AppColorsLight.terracotta;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
-      onHorizontalDragStart: (_) => onDragStart(),
-      onHorizontalDragUpdate: (details) => onDrag(details.delta.dx),
-      onHorizontalDragEnd: (_) => onDragEnd(),
-      child: Container(
-        width: 20,
-        height: 56 + AppSpacing.xl,
-        alignment: Alignment.center,
+      onHorizontalDragStart: (_) => _grab(),
+      onHorizontalDragUpdate: (details) => widget.onDrag(details.delta.dx),
+      onHorizontalDragEnd: (_) => _release(),
+      child: AnimatedBuilder(
+        animation: _scaleController,
+        builder: (context, child) {
+          return Transform.scale(
+            scale: 1 + _scaleController.value * 0.15,
+            child: child,
+          );
+        },
         child: Container(
-          width: 6,
-          height: 56 + AppSpacing.xl - AppSpacing.md,
-          decoration: BoxDecoration(
-            color: color,
-            borderRadius: BorderRadius.circular(3),
+          width: 20,
+          height: 56 + AppSpacing.xl,
+          alignment: Alignment.center,
+          child: Container(
+            width: 6,
+            height: 56 + AppSpacing.xl - AppSpacing.md,
+            decoration: BoxDecoration(
+              color: color,
+              borderRadius: BorderRadius.circular(3),
+            ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _EmptyTimelineState extends StatelessWidget {
+  const _EmptyTimelineState({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = Theme.of(context).colorScheme.onSurface
+        .withValues(alpha: 0.5);
+    return SizedBox(
+      height: _Timeline._trackHeight + AppSpacing.xl + _Timeline._labelHeight,
+      child: Center(
+        child: Text(
+          'לא נרשמה שינה',
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: muted),
         ),
       ),
     );
