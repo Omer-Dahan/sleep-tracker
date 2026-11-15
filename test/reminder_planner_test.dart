@@ -91,10 +91,12 @@ void main() {
     test('averages across midnight using a circular mean, not a plain mean', () async {
       _mockNotificationChannel();
       final today = DateTime.now();
+      // Spaced two days apart so each bedtime lands on its own noon-to-noon
+      // sleep date instead of colliding with the previous night's.
       final repository = await _repositoryWithNights([
-        DateTime(today.year, today.month, today.day - 2, 23, 30),
-        DateTime(today.year, today.month, today.day - 1, 0, 30),
-        DateTime(today.year, today.month, today.day, 1, 30),
+        DateTime(today.year, today.month, today.day - 6, 23, 30),
+        DateTime(today.year, today.month, today.day - 4, 0, 30),
+        DateTime(today.year, today.month, today.day - 2, 1, 30),
       ]);
       final planner = await makePlanner(repository);
 
@@ -147,10 +149,12 @@ void main() {
     test('schedules at the circular-mean bedtime minus the lead time across midnight', () async {
       final calls = _mockNotificationChannel();
       final today = DateTime.now();
+      // Spaced two days apart so each bedtime lands on its own noon-to-noon
+      // sleep date instead of colliding with the previous night's.
       final repository = await _repositoryWithNights([
-        DateTime(today.year, today.month, today.day - 2, 23, 30),
-        DateTime(today.year, today.month, today.day - 1, 0, 30),
-        DateTime(today.year, today.month, today.day, 1, 30),
+        DateTime(today.year, today.month, today.day - 6, 23, 30),
+        DateTime(today.year, today.month, today.day - 4, 0, 30),
+        DateTime(today.year, today.month, today.day - 2, 1, 30),
       ]);
       final planner = await makePlanner(repository);
 
@@ -221,10 +225,16 @@ void main() {
     test('an unlock ending a detected night schedules the summary morningDelay later', () async {
       final calls = _mockNotificationChannel();
       final repository = InMemoryNightRepository();
-      // Two calendar days back keeps the detected duration safely above the
-      // 3-hour minimum no matter what time of day this test actually runs.
-      final unlock = DateTime.now().add(const Duration(minutes: 1));
-      final bedtime = DateTime(unlock.year, unlock.month, unlock.day - 2, 23, 0);
+      // Anchored to tomorrow rather than today: the gap between the two
+      // events must stay within the night-window start hour (20:00-04:00)
+      // and under the 12-hour "uncertain reboot gap" threshold, and the
+      // resulting notification (unlock + morningDelay) must still be in the
+      // future relative to the real clock, which a fixed past date can't
+      // guarantee and a same-day gap derived from the current time can't
+      // guarantee either.
+      final today = DateTime.now();
+      final bedtime = DateTime(today.year, today.month, today.day + 1, 23, 0);
+      final unlock = bedtime.add(const Duration(hours: 7));
       await repository.upsertNight(start: bedtime, end: unlock, awakenings: 0);
       final planner = await makePlanner(repository);
 
