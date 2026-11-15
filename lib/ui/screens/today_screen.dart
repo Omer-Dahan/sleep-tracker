@@ -227,6 +227,25 @@ String _segmentsLabel(int count) {
   return count <= 1 ? AppStrings.todaySegmentOne : '$count קטעי שינה';
 }
 
+/// Maps night [index]'s sleep duration (in minutes, within [minutesByDay])
+/// onto a 0..1 bar-height proportion, scaled between the week's shortest and
+/// longest night. [floor] is the minimum proportion a present night draws,
+/// so the shortest night in a week with real spread still shows a visible
+/// bar. A missing night (`null`) draws nothing, and a week with no spread at
+/// all (a single night, or every present night the same length) draws every
+/// present night at full height, since there is nothing to contrast.
+double normalizeBarHeight(List<int?> minutesByDay, int index, {double floor = 0.25}) {
+  final minutes = minutesByDay[index];
+  if (minutes == null) return 0.0;
+
+  final present = minutesByDay.whereType<int>().toList();
+  final min = present.reduce((a, b) => a < b ? a : b);
+  final max = present.reduce((a, b) => a > b ? a : b);
+  if (max == min) return 1.0;
+
+  return floor + (1 - floor) * (minutes - min) / (max - min);
+}
+
 class _TodayContent extends StatelessWidget {
   const _TodayContent({
     required this.night,
@@ -492,19 +511,20 @@ class _WeekStrip extends StatelessWidget {
     final today = DateTime.now();
     final days = List.generate(7, (i) => DateTime(today.year, today.month, today.day).subtract(Duration(days: 6 - i)));
     const barMaxHeight = 32.0;
-    final maxMinutes = nights.isEmpty
-        ? 1
-        : nights.map((n) => n.duration.inMinutes).reduce((a, b) => a > b ? a : b).clamp(1, 24 * 60);
+    final nightsByDay = days.map((day) {
+      return nights.where((n) {
+        final start = n.startUtc.toLocal();
+        return start.year == day.year && start.month == day.month && start.day == day.day;
+      }).firstOrNull;
+    }).toList();
+    final minutesByDay = nightsByDay.map((n) => n?.duration.inMinutes).toList();
 
     return Row(
       children: days.asMap().entries.map((entry) {
         final index = entry.key;
         final day = entry.value;
-        final night = nights.where((n) {
-          final start = n.startUtc.toLocal();
-          return start.year == day.year && start.month == day.month && start.day == day.day;
-        }).firstOrNull;
-        final proportion = night == null ? 0.0 : (night.duration.inMinutes / maxMinutes).clamp(0.0, 1.0);
+        final night = nightsByDay[index];
+        final proportion = normalizeBarHeight(minutesByDay, index);
 
         return Expanded(
           child: Padding(

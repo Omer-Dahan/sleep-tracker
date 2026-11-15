@@ -67,4 +67,44 @@ void main() {
 
     expect(find.text(AppStrings.todaySleepDuration), findsOneWidget);
   });
+
+  group('normalizeBarHeight', () {
+    test('equal values draw every present night at full height', () {
+      final minutes = List.filled(7, 455);
+      for (var i = 0; i < 7; i++) {
+        expect(normalizeBarHeight(minutes, i), 1.0);
+      }
+    });
+
+    test('a 25 minute spread scales proportionally between the floor and 1.0', () {
+      // 7:35, 7:40, 7:55, 8:15 (the max), 7:55, 7:35, 7:50 — 25 minute spread.
+      final minutes = [455, 460, 475, 495, 475, 455, 470];
+      const floor = 0.25;
+      const min = 455;
+      const max = 495;
+      for (var i = 0; i < minutes.length; i++) {
+        final expected = floor + (1 - floor) * (minutes[i] - min) / (max - min);
+        expect(normalizeBarHeight(minutes, i), closeTo(expected, 1e-9));
+      }
+      expect(normalizeBarHeight(minutes, 0), lessThan(normalizeBarHeight(minutes, 3)));
+      expect(normalizeBarHeight(minutes, 3), 1.0);
+      expect(normalizeBarHeight(minutes, 0), closeTo(floor, 1e-9));
+    });
+
+    test('a 6 hour spread puts the shortest night near the floor and the longest at 1.0', () {
+      final minutes = [120, 480, null, null, null, null, null];
+      expect(normalizeBarHeight(minutes, 0), closeTo(0.25, 1e-9));
+      expect(normalizeBarHeight(minutes, 1), 1.0);
+    });
+
+    test('a missing night draws nothing, keeping the empty cell', () {
+      final minutes = [455, null, 480, 455, 455, 455, 455];
+      expect(normalizeBarHeight(minutes, 1), 0.0);
+    });
+
+    test('a single present night draws at full height', () {
+      final minutes = [null, null, null, 455, null, null, null];
+      expect(normalizeBarHeight(minutes, 3), 1.0);
+    });
+  });
 }
