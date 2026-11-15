@@ -6,6 +6,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'core/health_writer.dart';
 import 'core/reminder_planner.dart';
 import 'core/scan_clock.dart';
 import 'core/usage_source.dart';
@@ -164,8 +165,17 @@ class _NavShellState extends State<_NavShell> with SingleTickerProviderStateMixi
       await widget.nightRepository.syncFromUsageSource(widget.usageSource);
       unawaited(ScanClock.record());
       unawaited(_scheduleMorningSummary());
+      unawaited(_writeLatestNightToHealthConnect());
     }
     if (mounted) setState(() => _ready = true);
+  }
+
+  /// Writes the most recently synced night to Health Connect. On the first
+  /// call this is what prompts the user for the WRITE_SLEEP permission.
+  Future<void> _writeLatestNightToHealthConnect() async {
+    final night = await widget.nightRepository.latestNight();
+    if (night == null) return;
+    await HealthWriter().writeNight(start: night.startUtc, end: night.endUtc);
   }
 
   /// Detects last night's unlock from the same usage-events window

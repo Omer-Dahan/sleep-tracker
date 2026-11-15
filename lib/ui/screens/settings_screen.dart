@@ -6,6 +6,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/health_writer.dart';
 import '../../core/reminder_planner.dart';
 import '../../core/usage_source.dart';
 import '../../data/night_repository.dart';
@@ -25,6 +26,7 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObserver {
   bool? _permissionGranted;
+  bool _healthWriteDenied = false;
   ReminderPlanner? _planner;
   bool _eveningEnabled = true;
   bool _morningEnabled = true;
@@ -38,6 +40,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     WidgetsBinding.instance.addObserver(this);
     _checkPermission();
     _initReminderPlanner();
+    _checkHealthWritePermission();
   }
 
   @override
@@ -50,12 +53,18 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _checkPermission();
+      _checkHealthWritePermission();
     }
   }
 
   Future<void> _checkPermission() async {
     final granted = await widget.usageSource.hasPermission();
     if (mounted) setState(() => _permissionGranted = granted);
+  }
+
+  Future<void> _checkHealthWritePermission() async {
+    final denied = await HealthWriter.isWriteDenied();
+    if (mounted) setState(() => _healthWriteDenied = denied);
   }
 
   Future<void> _initReminderPlanner() async {
@@ -165,6 +174,8 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                           child: const Text(AppStrings.settingsPermissionGrant),
                         ),
                 ),
+                if (_healthWriteDenied)
+                  _SettingsRow(label: AppStrings.settingsHealthWriteDenied),
               ],
             ),
             const SizedBox(height: AppSpacing.xxl),
