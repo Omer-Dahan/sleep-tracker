@@ -70,12 +70,17 @@ abstract class NightRepository {
   Future<List<Night>> nightsSince(DateTime since);
 
   /// Inserts or replaces the night covering [start]'s calendar date.
+  ///
+  /// If [overwriteCorrected] is false and the existing night for that date
+  /// has already been marked [Night.corrected], the existing night is
+  /// returned unchanged instead of being overwritten.
   Future<Night> upsertNight({
     required DateTime start,
     required DateTime end,
     required int awakenings,
     List<NightSegment> segments = const [],
     bool corrected = false,
+    bool overwriteCorrected = true,
   });
 
   /// The screen-off [NightSegment]s recorded for the night with [nightId].
@@ -103,7 +108,12 @@ abstract class NightRepository {
               e.timestamp.isBefore(window.end))
           .length;
 
-      await upsertNight(start: window.start, end: window.end, awakenings: awakenings);
+      await upsertNight(
+        start: window.start,
+        end: window.end,
+        awakenings: awakenings,
+        overwriteCorrected: false,
+      );
     }
   }
 }
@@ -197,6 +207,7 @@ class SqfliteNightRepository extends NightRepository {
     required int awakenings,
     List<NightSegment> segments = const [],
     bool corrected = false,
+    bool overwriteCorrected = true,
   }) async {
     final db = await _open();
     final localDate = DateTime(start.year, start.month, start.day);
@@ -221,7 +232,11 @@ class SqfliteNightRepository extends NightRepository {
 
       int id;
       if (existing.isNotEmpty) {
-        id = existing.first['id']! as int;
+        final existingNight = Night._fromRow(existing.first);
+        if (existingNight.corrected && !overwriteCorrected) {
+          return existingNight;
+        }
+        id = existingNight.id!;
         await txn.update('nights', night._toRow(), where: 'id = ?', whereArgs: [id]);
         await txn.delete('segments', where: 'night_id = ?', whereArgs: [id]);
       } else {
@@ -273,12 +288,17 @@ class InMemoryNightRepository extends NightRepository {
     required int awakenings,
     List<NightSegment> segments = const [],
     bool corrected = false,
+    bool overwriteCorrected = true,
   }) async {
     final localDate = DateTime(start.year, start.month, start.day);
     final index = _nights.indexWhere((n) {
       final d = DateTime(n.startUtc.year, n.startUtc.month, n.startUtc.day);
       return d == localDate;
     });
+
+    if (index >= 0 && _nights[index].corrected && !overwriteCorrected) {
+      return _nights[index];
+    }
 
     final night = Night(
       id: index >= 0 ? _nights[index].id : _nextId++,
