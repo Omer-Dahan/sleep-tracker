@@ -133,6 +133,7 @@ abstract class NightRepository {
   /// If [overwriteCorrected] is false and the existing night for that date
   /// has already been marked [Night.corrected], the existing night is
   /// returned unchanged instead of being overwritten.
+  /// When [nightId] is supplied, updates that row and preserves its sleep date.
   Future<Night> upsertNight({
     required DateTime start,
     required DateTime end,
@@ -140,6 +141,7 @@ abstract class NightRepository {
     List<NightSegment> segments = const [],
     bool corrected = false,
     bool overwriteCorrected = true,
+    int? nightId,
   });
 
   /// The screen-off [NightSegment]s recorded for the night with [nightId].
@@ -304,6 +306,7 @@ class SqfliteNightRepository extends NightRepository {
     List<NightSegment> segments = const [],
     bool corrected = false,
     bool overwriteCorrected = true,
+    int? nightId,
   }) async {
     final db = await _open();
     final key = sleepDateKey(start);
@@ -319,11 +322,14 @@ class SqfliteNightRepository extends NightRepository {
     return db.transaction<Night>((txn) async {
       final existing = await txn.query(
         'nights',
-        where: 'sleep_date = ?',
-        whereArgs: [key],
+        where: nightId == null ? 'sleep_date = ?' : 'id = ?',
+        whereArgs: [nightId ?? key],
         limit: 1,
       );
 
+      if (nightId != null && existing.isEmpty) {
+        throw StateError("Night $nightId no longer exists");
+      }
       int id;
       if (existing.isNotEmpty) {
         final existingNight = Night._fromRow(existing.first);
@@ -333,7 +339,7 @@ class SqfliteNightRepository extends NightRepository {
         id = existingNight.id!;
         await txn.update(
           'nights',
-          {...night._toRow(), 'sleep_date': key},
+          night._toRow(),
           where: 'id = ?',
           whereArgs: [id],
         );
@@ -361,6 +367,7 @@ class InMemoryNightRepository extends NightRepository {
   final List<Night> _nights = [];
   final Map<int, List<NightSegment>> _segmentsByNightId = {};
   int _nextId = 1;
+  final Map<int, String> _sleepDates = {};
 
   @override
   Future<List<NightSegment>> segmentsForNight(int nightId) async {
@@ -388,10 +395,17 @@ class InMemoryNightRepository extends NightRepository {
     List<NightSegment> segments = const [],
     bool corrected = false,
     bool overwriteCorrected = true,
+    int? nightId,
   }) async {
     final index = _nights.indexWhere(
-      (n) => sleepDateKey(n.startUtc) == sleepDateKey(start),
+      (n) => nightId == null
+          ? _sleepDates[n.id] == sleepDateKey(start)
+          : n.id == nightId,
     );
+
+    if (nightId != null && index < 0) {
+      throw StateError("Night $nightId no longer exists");
+    }
 
     if (index >= 0 && _nights[index].corrected && !overwriteCorrected) {
       return _nights[index];
@@ -411,6 +425,7 @@ class InMemoryNightRepository extends NightRepository {
     } else {
       _nights.add(night);
     }
+    _sleepDates.putIfAbsent(night.id!, () => sleepDateKey(start));
     _segmentsByNightId[night.id!] = segments;
     return night;
   }

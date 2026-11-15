@@ -53,6 +53,41 @@ void main() {
   });
 
   test(
+    'correction across midnight updates the original id and survives sync',
+    () async {
+      for (final repository in [
+        SqfliteNightRepository(),
+        InMemoryNightRepository(),
+      ]) {
+        final start = DateTime(2026, 1, 2, 0, 30);
+        final end = DateTime(2026, 1, 2, 7);
+        final night = await repository.upsertNight(
+          start: start,
+          end: end,
+          awakenings: 0,
+        );
+        final corrected = await repository.upsertNight(
+          nightId: night.id,
+          start: DateTime(2026, 1, 1, 23, 45),
+          end: end,
+          awakenings: 0,
+          corrected: true,
+        );
+        expect(corrected.id, night.id);
+        expect(await repository.nightsSince(DateTime(2026)), hasLength(1));
+        final after = await repository.upsertNight(
+          start: start,
+          end: end,
+          awakenings: 0,
+          overwriteCorrected: false,
+        );
+        expect(after.corrected, isTrue);
+        expect(after.startUtc.toUtc(), corrected.startUtc.toUtc());
+      }
+    },
+  );
+
+  test(
     'version 1 rows migrate to unique sleep dates with segments intact',
     () async {
       final db = await openDatabase(
