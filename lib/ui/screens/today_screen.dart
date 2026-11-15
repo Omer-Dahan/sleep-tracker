@@ -3,6 +3,8 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/reminder_planner.dart';
+import '../../core/scan_clock.dart';
+import '../../core/usage_source.dart';
 import '../../data/demo_seed.dart';
 import '../../data/night_repository.dart';
 import '../strings.dart';
@@ -10,9 +12,10 @@ import '../theme/tokens.dart';
 import 'night_screen.dart';
 
 class TodayScreen extends StatefulWidget {
-  const TodayScreen({super.key, required this.repository, this.onOpenSettings});
+  const TodayScreen({super.key, required this.repository, required this.usageSource, this.onOpenSettings});
 
   final NightRepository repository;
+  final UsageSource usageSource;
   final VoidCallback? onOpenSettings;
 
   @override
@@ -88,7 +91,11 @@ class _TodayScreenState extends State<TodayScreen> {
         child: _loading
             ? const Center(child: CircularProgressIndicator())
             : _night == null
-                ? const _EmptyState()
+                ? _EmptyState(
+                    repository: widget.repository,
+                    usageSource: widget.usageSource,
+                    onRescanned: _load,
+                  )
                 : _TodayContent(
                     night: _night!,
                     week: _week,
@@ -103,13 +110,57 @@ class _TodayScreenState extends State<TodayScreen> {
   }
 }
 
-class _EmptyState extends StatelessWidget {
-  const _EmptyState();
+class _EmptyState extends StatefulWidget {
+  const _EmptyState({required this.repository, required this.usageSource, required this.onRescanned});
+
+  final NightRepository repository;
+  final UsageSource usageSource;
+  final VoidCallback onRescanned;
+
+  @override
+  State<_EmptyState> createState() => _EmptyStateState();
+}
+
+class _EmptyStateState extends State<_EmptyState> {
+  DateTime? _lastScan;
+  bool _scanning = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadLastScan();
+  }
+
+  Future<void> _loadLastScan() async {
+    final lastScan = await ScanClock.read();
+    if (mounted) setState(() => _lastScan = lastScan);
+  }
+
+  Future<void> _rescan() async {
+    setState(() => _scanning = true);
+    await widget.repository.syncFromUsageSource(widget.usageSource);
+    await ScanClock.record();
+    final night = await widget.repository.latestNight();
+    if (!mounted) return;
+    setState(() => _scanning = false);
+    await _loadLastScan();
+    if (!mounted) return;
+    if (night == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text(AppStrings.todayRescanNoWindowFound)),
+      );
+    } else {
+      widget.onRescanned();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6);
+    final lastScanLabel = _lastScan == null
+        ? AppStrings.todayLastScanNever
+        : '${AppStrings.todayLastScanPrefix}${_formatTime(_lastScan!)}';
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(AppSpacing.xxl),
@@ -122,6 +173,29 @@ class _EmptyState extends StatelessWidget {
               AppStrings.todayPlaceholder,
               style: textTheme.bodyLarge?.copyWith(color: muted),
               textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            Text(
+              AppStrings.todayPlaceholderExplanation,
+              style: textTheme.bodyMedium?.copyWith(color: muted),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            Text(
+              lastScanLabel,
+              style: textTheme.bodySmall?.copyWith(color: muted),
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: AppSpacing.lg),
+            TextButton(
+              onPressed: _scanning ? null : _rescan,
+              child: _scanning
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text(AppStrings.todayRescanButton),
             ),
           ],
         ),

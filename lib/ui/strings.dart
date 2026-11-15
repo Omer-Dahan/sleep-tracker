@@ -8,6 +8,12 @@ class AppStrings {
 
   static const todayTitle = 'היום';
   static const todayPlaceholder = 'אין עדיין נתוני שינה';
+  static const todayPlaceholderExplanation =
+      'הלילה הראשון מזוהה רק אחרי לילה שלם עם הטלפון לידך.';
+  static const todayLastScanPrefix = 'סריקה אחרונה: ';
+  static const todayLastScanNever = 'עדיין לא בוצעה סריקה';
+  static const todayRescanButton = 'סרוק עכשיו';
+  static const todayRescanNoWindowFound = 'לא נמצא חלון שינה של שלוש שעות ברצף';
   static const todaySleepDuration = 'משך שינה';
   static const todayBedtime = 'שעת שכיבה';
   static const todayWakeTime = 'שעת יקיצה';

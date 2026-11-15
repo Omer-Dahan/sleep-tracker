@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:sheket/core/usage_source.dart';
 import 'package:sheket/data/night_repository.dart';
 import 'package:sheket/ui/screens/night_screen.dart';
 import 'package:sheket/ui/screens/today_screen.dart';
@@ -32,7 +33,7 @@ Widget _wrap(Widget child) {
 void main() {
   testWidgets('tapping the last-night card on the today screen opens the night screen', (tester) async {
     final repository = await _seededRepository();
-    await tester.pumpWidget(_wrap(TodayScreen(repository: repository)));
+    await tester.pumpWidget(_wrap(TodayScreen(repository: repository, usageSource: FakeUsageSource())));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text(AppStrings.todayLastNightTitle));

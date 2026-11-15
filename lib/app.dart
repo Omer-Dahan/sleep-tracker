@@ -1,7 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'core/scan_clock.dart';
 import 'core/usage_source.dart';
 import 'data/demo_seed.dart';
 import 'data/night_repository.dart';
@@ -76,6 +79,7 @@ class _NavShellState extends State<_NavShell> {
       await seedDemoData(widget.nightRepository);
     } else {
       await widget.nightRepository.syncFromUsageSource(widget.usageSource);
+      unawaited(ScanClock.record());
     }
     if (mounted) setState(() => _ready = true);
   }
@@ -88,6 +92,7 @@ class _NavShellState extends State<_NavShell> {
     final screens = [
       TodayScreen(
         repository: widget.nightRepository,
+        usageSource: widget.usageSource,
         onOpenSettings: () => setState(() => _index = 2),
       ),
       ChartsScreen(repository: widget.nightRepository),
