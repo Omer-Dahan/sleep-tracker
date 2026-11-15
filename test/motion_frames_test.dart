@@ -7,33 +7,31 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:sheket/app.dart';
+import 'package:sheket/core/models.dart';
 import 'package:sheket/core/usage_source.dart';
+import 'package:sheket/data/demo_seed.dart';
 import 'package:sheket/data/night_repository.dart';
-import 'package:sheket/ui/screens/charts_screen.dart';
-import 'package:sheket/ui/screens/night_screen.dart';
-import 'package:sheket/ui/screens/today_screen.dart';
-import 'package:sheket/ui/theme/app_theme.dart';
+import 'package:sheket/ui/strings.dart';
+
+/// Grants the usage permission but never surfaces events, so pumping
+/// [SheketApp] exercises its real sync path without that sync overwriting
+/// the demo-seeded nights the frames are meant to show.
+class _NoEventsUsageSource implements UsageSource {
+  @override
+  Future<bool> hasPermission() async => true;
+
+  @override
+  Future<void> openPermissionSettings() async {}
+
+  @override
+  Future<List<ScreenEvent>> queryEvents(DateTime start, DateTime end) async => const [];
+}
 
 Future<InMemoryNightRepository> _seededRepository() async {
   final repository = InMemoryNightRepository();
-  final today = DateTime.now();
-  for (var i = 6; i >= 0; i--) {
-    final day = DateTime(today.year, today.month, today.day).subtract(Duration(days: i));
-    await repository.upsertNight(
-      start: day.subtract(const Duration(hours: 2, minutes: 20)),
-      end: day.add(const Duration(hours: 6, minutes: 52)),
-      awakenings: 1,
-    );
-  }
+  await seedDemoData(repository);
   return repository;
-}
-
-Widget _wrap(Widget child) {
-  return MaterialApp(
-    theme: AppTheme.light(),
-    locale: const Locale('he'),
-    home: Directionality(textDirection: TextDirection.rtl, child: child),
-  );
 }
 
 Future<void> _loadRealFonts() async {
@@ -44,6 +42,14 @@ Future<void> _loadRealFonts() async {
   final heebo = FontLoader('Heebo');
   heebo.addFont(rootBundle.load('assets/fonts/Heebo-Variable.ttf'));
   await heebo.load();
+
+  // Bundled by the Flutter SDK under `uses-material-design: true`, at the
+  // same asset key `flutter_tools` gives it when building the app: not
+  // under `packages/flutter/...`, since this font is injected directly
+  // into the root asset bundle rather than owned by the `flutter` package.
+  final materialIcons = FontLoader('MaterialIcons');
+  materialIcons.addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
+  await materialIcons.load();
 }
 
 // Renders goldens at a real phone's logical/physical size so the frames show
@@ -81,10 +87,12 @@ void main() {
     (tester) async {
       await _usePhoneSizeAndRealFonts(tester);
       final repository = await _seededRepository();
-      await tester.pumpWidget(_wrap(TodayScreen(repository: repository, usageSource: FakeUsageSource())));
+      await tester.pumpWidget(SheketApp(usageSource: _NoEventsUsageSource(), nightRepository: repository));
 
-      // Flush the repository's async load before the animation clock starts.
-      for (var i = 0; i < 4; i++) {
+      // Flush the permission gate, the app's own prepare step, and the
+      // today screen's repository load, before the entrance animation
+      // clock starts.
+      for (var i = 0; i < 10; i++) {
         await tester.pump();
       }
       await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/today_t000.png'));
@@ -106,11 +114,11 @@ void main() {
     (tester) async {
       await _usePhoneSizeAndRealFonts(tester);
       final repository = await _seededRepository();
-      await tester.pumpWidget(_wrap(ChartsScreen(repository: repository)));
+      await tester.pumpWidget(SheketApp(usageSource: _NoEventsUsageSource(), nightRepository: repository));
+      await tester.pumpAndSettle();
 
-      for (var i = 0; i < 4; i++) {
-        await tester.pump();
-      }
+      await tester.tap(find.text(AppStrings.navCharts));
+      await tester.pump();
       await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/charts_t000.png'));
 
       await tester.pump(const Duration(milliseconds: 400));
@@ -123,13 +131,12 @@ void main() {
     'night screen handle mid-drag frame',
     (tester) async {
       await _usePhoneSizeAndRealFonts(tester);
-      final repository = InMemoryNightRepository();
-      final night = await repository.upsertNight(
-        start: DateTime(2026, 1, 1, 23).toUtc(),
-        end: DateTime(2026, 1, 2, 6).toUtc(),
-        awakenings: 1,
-      );
-      await tester.pumpWidget(_wrap(NightScreen(night: night, repository: repository)));
+      final repository = await _seededRepository();
+      await tester.pumpWidget(SheketApp(usageSource: _NoEventsUsageSource(), nightRepository: repository));
+      await tester.pumpAndSettle();
+
+      final nightCard = find.byWidgetPredicate((widget) => widget is InkWell && widget.onTap != null).first;
+      await tester.tap(nightCard);
       await tester.pumpAndSettle();
 
       final handle = find
