@@ -41,24 +41,33 @@ List<SleepWindow> _rawSegments(List<ScreenEvent> events) {
   DateTime? segStart;
   DateTime? segEnd;
   DateTime? offStart;
+  DateTime? lastScreenOn;
 
-  void closeWindow() {
-    if (segStart != null && segEnd != null) {
+  void closeWindow({bool uncertain = false}) {
+    final end = uncertain ? lastScreenOn : segEnd;
+    if (segStart != null && end != null) {
       segments.add(
-        SleepWindow(
-          start: segStart!,
-          end: segEnd!,
-          segments: List.of(screenOff),
-        ),
+        SleepWindow(start: segStart!, end: end, segments: List.of(screenOff)),
       );
     }
     screenOff.clear();
     segStart = null;
     segEnd = null;
     offStart = null;
+    lastScreenOn = null;
   }
 
+  DateTime? previousEvent;
   for (final event in sorted) {
+    final gap = previousEvent == null
+        ? Duration.zero
+        : event.timestamp.difference(previousEvent);
+    if (event.type == ScreenEventType.deviceShutdown ||
+        gap > const Duration(hours: 12)) {
+      // Pending screen-off time across a shutdown or missing history is uncertain.
+      closeWindow(uncertain: true);
+    }
+    previousEvent = event.timestamp;
     switch (event.type) {
       case ScreenEventType.screenNonInteractive:
         if (segEnd != null &&
@@ -68,18 +77,20 @@ List<SleepWindow> _rawSegments(List<ScreenEvent> events) {
         segStart ??= event.timestamp;
         offStart ??= event.timestamp;
       case ScreenEventType.screenInteractive:
+        if (segStart != null) lastScreenOn = event.timestamp;
         if (offStart != null) {
           screenOff.add(SleepWindow(start: offStart!, end: event.timestamp));
           segEnd = event.timestamp;
           offStart = null;
         }
+      case ScreenEventType.deviceShutdown:
       case ScreenEventType.keyguardShown:
       case ScreenEventType.keyguardHidden:
         break;
     }
   }
 
-  closeWindow();
+  closeWindow(uncertain: offStart != null);
 
   return segments;
 }

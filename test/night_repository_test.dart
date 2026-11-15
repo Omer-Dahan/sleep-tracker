@@ -16,6 +16,7 @@ class _FixedUsageSource implements UsageSource {
   _FixedUsageSource(this._events);
 
   final List<ScreenEvent> _events;
+  final queries = <(DateTime, DateTime)>[];
 
   @override
   Future<bool> hasPermission() async => true;
@@ -25,6 +26,7 @@ class _FixedUsageSource implements UsageSource {
 
   @override
   Future<List<ScreenEvent>> queryEvents(DateTime start, DateTime end) async {
+    queries.add((start, end));
     return _events
         .where((e) => !e.timestamp.isBefore(start) && e.timestamp.isBefore(end))
         .toList();
@@ -55,6 +57,86 @@ void main() {
       await File(dbPath).delete();
     }
   });
+
+  test(
+    'scan edges stay at local noon across DST and UTC clock inputs',
+    () async {
+      for (final day in [DateTime(2026, 3, 27), DateTime(2026, 10, 25)]) {
+        final source = _FixedUsageSource([]);
+        await InMemoryNightRepository().syncFromUsageSource(
+          source,
+          lookbackDays: 1,
+          now: day.toUtc(),
+        );
+        final expectedStart = DateTime(day.year, day.month, day.day - 1, 12);
+        final expectedEnd = DateTime(day.year, day.month, day.day, 12);
+        expect(source.queries.first, (expectedStart, expectedEnd));
+        expect(source.queries.last, (
+          expectedEnd,
+          DateTime(day.year, day.month, day.day + 1, 12),
+        ));
+        final offsetChange =
+            expectedEnd.timeZoneOffset - expectedStart.timeZoneOffset;
+        expect(
+          expectedEnd.difference(expectedStart),
+          const Duration(hours: 24) - offsetChange,
+        );
+      }
+    },
+  );
+
+  test(
+    'shutdown events and gaps close a synced night at the last screen-on',
+    () async {
+      final day = DateTime(2026, 1, 2);
+      final start = DateTime(2026, 1, 1, 20);
+      final firstOn = DateTime(2026, 1, 2, 0);
+      final lastOn = firstOn.add(const Duration(minutes: 1));
+      for (final shutdown in [true, false]) {
+        final events = [
+          ScreenEvent(
+            type: ScreenEventType.screenNonInteractive,
+            timestamp: start,
+          ),
+          ScreenEvent(
+            type: ScreenEventType.screenInteractive,
+            timestamp: firstOn,
+          ),
+          ScreenEvent(
+            type: ScreenEventType.screenInteractive,
+            timestamp: lastOn,
+          ),
+          ScreenEvent(
+            type: ScreenEventType.screenNonInteractive,
+            timestamp: lastOn.add(const Duration(minutes: 5)),
+          ),
+          if (shutdown)
+            ScreenEvent.fromWire({
+              'type': 'DEVICE_SHUTDOWN',
+              'ts': lastOn.add(const Duration(hours: 1)).millisecondsSinceEpoch,
+            }),
+          ScreenEvent(
+            type: ScreenEventType.screenInteractive,
+            timestamp: lastOn.add(Duration(hours: shutdown ? 7 : 13)),
+          ),
+        ];
+        // The direct algorithm assertion also covers the long gap crossing a scan edge.
+        expect(findSleepWindow(events)!.end, lastOn);
+        final repository = InMemoryNightRepository();
+        await repository.syncFromUsageSource(
+          _FixedUsageSource(events),
+          lookbackDays: 1,
+          now: day,
+        );
+        final night = (await repository.latestNight())!;
+        expect(night.startUtc, start.toUtc());
+        expect(night.endUtc, lastOn.toUtc());
+        final segments = await repository.segmentsForNight(night.id!);
+        expect(segments, hasLength(1));
+        expect(segments.single.endUtc.toUtc(), firstOn.toUtc());
+      }
+    },
+  );
 
   test('two syncs retain the exact detected screen-off segments', () async {
     final now = DateTime.now();

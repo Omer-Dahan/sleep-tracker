@@ -114,6 +114,7 @@ int countAwakenings(List<ScreenEvent> events, SleepWindow window) {
         }
       case ScreenEventType.keyguardShown:
       case ScreenEventType.keyguardHidden:
+      case ScreenEventType.deviceShutdown:
         break;
     }
   }
@@ -154,6 +155,7 @@ abstract class NightRepository {
   Future<void> syncFromUsageSource(
     UsageSource source, {
     int lookbackDays = 30,
+    DateTime? now,
   }) async {
     final prefs = await SharedPreferences.getInstance();
     final startOffset = Duration(
@@ -162,14 +164,12 @@ abstract class NightRepository {
     final endOffset = Duration(
       minutes: prefs.getInt("offset_end_minutes") ?? 0,
     );
-    final now = DateTime.now();
-    final today = DateTime(now.year, now.month, now.day);
+    final localNow = (now ?? DateTime.now()).toLocal();
+    final today = DateTime(localNow.year, localNow.month, localNow.day);
 
     for (var i = lookbackDays; i >= 0; i--) {
-      final dayStart = today
-          .subtract(Duration(days: i))
-          .add(const Duration(hours: 12));
-      final dayEnd = dayStart.add(const Duration(hours: 24));
+      final dayStart = DateTime(today.year, today.month, today.day - i, 12);
+      final dayEnd = DateTime(today.year, today.month, today.day - i + 1, 12);
       final events = await source.queryEvents(dayStart, dayEnd);
       if (events.isEmpty) continue;
 

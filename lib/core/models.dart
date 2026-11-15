@@ -3,7 +3,8 @@ enum ScreenEventType {
   screenInteractive,
   screenNonInteractive,
   keyguardShown,
-  keyguardHidden;
+  keyguardHidden,
+  deviceShutdown;
 
   static ScreenEventType? fromWire(String value) {
     switch (value) {
@@ -13,6 +14,8 @@ enum ScreenEventType {
         return ScreenEventType.screenNonInteractive;
       case 'KEYGUARD_SHOWN':
         return ScreenEventType.keyguardShown;
+      case 'DEVICE_SHUTDOWN':
+        return ScreenEventType.deviceShutdown;
       case 'KEYGUARD_HIDDEN':
         return ScreenEventType.keyguardHidden;
       default:
