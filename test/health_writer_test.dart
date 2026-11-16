@@ -52,6 +52,24 @@ void main() {
     expect(outcome, HealthWriteOutcome.unavailable);
   });
 
+  test('hc_missing maps to HealthWriteOutcome.missingOrOutdated', () async {
+    _mockHealthChannel((call) async => throw PlatformException(code: 'hc_missing'));
+    final outcome = await HealthWriter().writeNights(_oneNight());
+    expect(outcome, HealthWriteOutcome.missingOrOutdated);
+  });
+
+  test('hc_update_required maps to HealthWriteOutcome.missingOrOutdated', () async {
+    _mockHealthChannel((call) async => throw PlatformException(code: 'hc_update_required'));
+    final outcome = await HealthWriter().writeNights(_oneNight());
+    expect(outcome, HealthWriteOutcome.missingOrOutdated);
+  });
+
+  test('hc_no_permission_screen maps to HealthWriteOutcome.noPermissionScreen', () async {
+    _mockHealthChannel((call) async => throw PlatformException(code: 'hc_no_permission_screen'));
+    final outcome = await HealthWriter().writeNights(_oneNight());
+    expect(outcome, HealthWriteOutcome.noPermissionScreen);
+  });
+
   test('write_failed maps to HealthWriteOutcome.writeFailed', () async {
     _mockHealthChannel((call) async => throw PlatformException(code: 'write_failed'));
     final outcome = await HealthWriter().writeNights(_oneNight());

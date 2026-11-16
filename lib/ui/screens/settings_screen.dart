@@ -17,7 +17,16 @@ import '../theme/tokens.dart';
 import '../widgets/press_scale.dart';
 
 /// What, if anything, to tell the user under the Health Connect toggle.
-enum _HealthWriteStatus { none, backfilling, permissionDenied, unavailable, writeFailed, unexpectedError }
+enum _HealthWriteStatus {
+  none,
+  backfilling,
+  permissionDenied,
+  unavailable,
+  missingOrOutdated,
+  noPermissionScreen,
+  writeFailed,
+  unexpectedError,
+}
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, required this.usageSource, required this.nightRepository});
@@ -164,6 +173,8 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       _healthWriteBusy = false;
       _healthWriteStatus = switch (outcome) {
         HealthWriteOutcome.unavailable => _HealthWriteStatus.unavailable,
+        HealthWriteOutcome.missingOrOutdated => _HealthWriteStatus.missingOrOutdated,
+        HealthWriteOutcome.noPermissionScreen => _HealthWriteStatus.noPermissionScreen,
         HealthWriteOutcome.writeFailed => _HealthWriteStatus.writeFailed,
         HealthWriteOutcome.permissionDenied || HealthWriteOutcome.cancelled =>
           _HealthWriteStatus.permissionDenied,
@@ -190,6 +201,8 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
         _HealthWriteStatus.backfilling => AppStrings.settingsHealthWriteBackfilling,
         _HealthWriteStatus.permissionDenied => AppStrings.settingsHealthWriteDenied,
         _HealthWriteStatus.unavailable => AppStrings.settingsHealthWriteUnavailable,
+        _HealthWriteStatus.missingOrOutdated => AppStrings.settingsHealthWriteMissing,
+        _HealthWriteStatus.noPermissionScreen => AppStrings.settingsHealthWriteNoPermissionScreen,
         _HealthWriteStatus.writeFailed => AppStrings.settingsHealthWriteFailed,
         _HealthWriteStatus.unexpectedError => AppStrings.settingsHealthWriteUnexpectedError,
       };
@@ -304,6 +317,12 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                 _SettingsRow(
                   label: AppStrings.settingsHealthWriteToggle,
                   subtitle: _healthWriteStatusMessage,
+                  actionLabel: _healthWriteStatus == _HealthWriteStatus.missingOrOutdated
+                      ? AppStrings.settingsHealthWriteOpenStore
+                      : null,
+                  onAction: _healthWriteStatus == _HealthWriteStatus.missingOrOutdated
+                      ? () => HealthWriter().openHealthConnectStore()
+                      : null,
                   trailing: _healthWriteBusy
                       ? const SizedBox(
                           width: 20,
@@ -424,12 +443,21 @@ class _SettingsSection extends StatelessWidget {
 }
 
 class _SettingsRow extends StatelessWidget {
-  const _SettingsRow({required this.label, this.subtitle, this.trailing, this.onTap});
+  const _SettingsRow({
+    required this.label,
+    this.subtitle,
+    this.trailing,
+    this.onTap,
+    this.actionLabel,
+    this.onAction,
+  });
 
   final String label;
   final String? subtitle;
   final Widget? trailing;
   final VoidCallback? onTap;
+  final String? actionLabel;
+  final VoidCallback? onAction;
 
   @override
   Widget build(BuildContext context) {
@@ -453,6 +481,15 @@ class _SettingsRow extends StatelessWidget {
                           ),
                     ),
                   ],
+                  if (actionLabel != null)
+                    Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: TextButton(
+                        onPressed: onAction,
+                        style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                        child: Text(actionLabel!),
+                      ),
+                    ),
                 ],
               ),
             ),

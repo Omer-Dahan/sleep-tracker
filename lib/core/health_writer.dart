@@ -14,6 +14,8 @@ enum HealthWriteOutcome {
   permissionDenied,
   cancelled,
   unavailable,
+  missingOrOutdated,
+  noPermissionScreen,
   writeFailed,
 }
 
@@ -69,11 +71,20 @@ class HealthWriter {
           return HealthWriteOutcome.cancelled;
         case 'unavailable':
           return HealthWriteOutcome.unavailable;
+        case 'hc_missing':
+        case 'hc_update_required':
+          return HealthWriteOutcome.missingOrOutdated;
+        case 'hc_no_permission_screen':
+          return HealthWriteOutcome.noPermissionScreen;
         default:
           return HealthWriteOutcome.writeFailed;
       }
     }
   }
+
+  /// Opens the Play Store listing for Health Connect, so the user can
+  /// install or update it without leaving the app.
+  Future<void> openHealthConnectStore() => _channel.invokeMethod<void>('openHealthConnectStore');
 
   /// Whether the last write attempt was refused because the Health Connect
   /// permission was denied.

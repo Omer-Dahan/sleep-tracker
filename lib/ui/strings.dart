@@ -50,6 +50,11 @@ class AppStrings {
       'שמירת נתוני השינה ב-Health Connect לא אושרה, כך שהם לא נשמרים שם.';
   static const settingsHealthWriteUnavailable =
       'Health Connect אינו זמין במכשיר הזה, כך שנתוני השינה לא נשמרים שם.';
+  static const settingsHealthWriteMissing =
+      'Health Connect לא מותקן או לא מעודכן במכשיר. אפשר להתקין אותו מהחנות.';
+  static const settingsHealthWriteOpenStore = 'פתיחת החנות';
+  static const settingsHealthWriteNoPermissionScreen =
+      'מסך ההרשאה של Health Connect לא נמצא במכשיר. נסה לפתוח את Health Connect פעם אחת ואז לחזור.';
   static const settingsHealthWriteFailed =
       'שמירת נתוני השינה ב-Health Connect נכשלה. ננסה שוב בפעם הבאה.';
   static const settingsHealthWriteUnexpectedError =

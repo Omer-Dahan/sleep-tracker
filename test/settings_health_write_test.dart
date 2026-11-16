@@ -118,6 +118,53 @@ void main() {
     expect(find.text(AppStrings.settingsHealthWriteUnavailable), findsOneWidget);
   });
 
+  testWidgets('Health Connect missing keeps the toggle off and offers to open the store', (tester) async {
+    _mockHealthChannel((call) async => throw PlatformException(code: 'hc_missing'));
+
+    final repository = await _repositoryWithOneNight();
+    await tester.pumpWidget(_wrap(SettingsScreen(usageSource: FakeUsageSource(), nightRepository: repository)));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(Switch).first);
+    await tester.pumpAndSettle();
+
+    expect((tester.widget(find.byType(Switch).first) as Switch).value, isFalse);
+    expect(find.text(AppStrings.settingsHealthWriteMissing), findsOneWidget);
+    expect(find.text(AppStrings.settingsHealthWriteOpenStore), findsOneWidget);
+  });
+
+  testWidgets('Health Connect needing an update keeps the toggle off and offers to open the store',
+      (tester) async {
+    _mockHealthChannel((call) async => throw PlatformException(code: 'hc_update_required'));
+
+    final repository = await _repositoryWithOneNight();
+    await tester.pumpWidget(_wrap(SettingsScreen(usageSource: FakeUsageSource(), nightRepository: repository)));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(Switch).first);
+    await tester.pumpAndSettle();
+
+    expect((tester.widget(find.byType(Switch).first) as Switch).value, isFalse);
+    expect(find.text(AppStrings.settingsHealthWriteMissing), findsOneWidget);
+    expect(find.text(AppStrings.settingsHealthWriteOpenStore), findsOneWidget);
+  });
+
+  testWidgets('a missing permission screen keeps the toggle off and explains without a store button',
+      (tester) async {
+    _mockHealthChannel((call) async => throw PlatformException(code: 'hc_no_permission_screen'));
+
+    final repository = await _repositoryWithOneNight();
+    await tester.pumpWidget(_wrap(SettingsScreen(usageSource: FakeUsageSource(), nightRepository: repository)));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(Switch).first);
+    await tester.pumpAndSettle();
+
+    expect((tester.widget(find.byType(Switch).first) as Switch).value, isFalse);
+    expect(find.text(AppStrings.settingsHealthWriteNoPermissionScreen), findsOneWidget);
+    expect(find.text(AppStrings.settingsHealthWriteOpenStore), findsNothing);
+  });
+
   testWidgets('a generic write failure keeps the toggle off and reports the failure', (tester) async {
     _mockHealthChannel((call) async => throw PlatformException(code: 'write_failed'));
 
