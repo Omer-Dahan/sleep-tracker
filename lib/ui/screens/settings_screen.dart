@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -15,6 +16,9 @@ import '../strings.dart';
 import '../theme/tokens.dart';
 import '../widgets/press_scale.dart';
 
+/// What, if anything, to tell the user under the Health Connect toggle.
+enum _HealthWriteStatus { none, backfilling, permissionDenied, unavailable, writeFailed }
+
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, required this.usageSource, required this.nightRepository});
 
@@ -28,7 +32,7 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObserver {
   bool? _permissionGranted;
   bool _healthWriteEnabled = false;
-  bool _healthWriteDenied = false;
+  _HealthWriteStatus _healthWriteStatus = _HealthWriteStatus.none;
   bool _healthWriteBusy = false;
   ReminderPlanner? _planner;
   bool _eveningEnabled = true;
@@ -89,7 +93,8 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     if (mounted) {
       setState(() {
         _healthWriteEnabled = enabled;
-        _healthWriteDenied = denied;
+        _healthWriteStatus =
+            !enabled && denied ? _HealthWriteStatus.permissionDenied : _HealthWriteStatus.none;
       });
     }
   }
@@ -107,26 +112,74 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     await HealthWriter().writeNights(nights);
   }
 
+  /// Turning the toggle on only ever requests the permission; the switch
+  /// reflects that intent, not the outcome of the (background) backfill
+  /// write. Turning it off is immediate and local.
   Future<void> _setHealthWriteEnabled(bool value) async {
     if (_healthWriteBusy) return;
-    setState(() => _healthWriteBusy = true);
     if (!value) {
       await HealthWriter.setEnabled(false);
-      if (mounted) setState(() => _healthWriteEnabled = _healthWriteBusy = false);
+      if (mounted) {
+        setState(() {
+          _healthWriteEnabled = false;
+          _healthWriteStatus = _HealthWriteStatus.none;
+        });
+      }
       return;
     }
 
-    final nights = await widget.nightRepository.nightsSince(DateTime(2000));
-    final granted = await HealthWriter().writeNights(nights);
-    final denied = await HealthWriter.isWriteDenied();
-    if (granted) await HealthWriter.setEnabled(true);
-    if (!mounted) return;
     setState(() {
-      _healthWriteEnabled = granted;
-      _healthWriteDenied = !granted && denied;
+      _healthWriteBusy = true;
+      _healthWriteStatus = _HealthWriteStatus.none;
+    });
+    final outcome = await HealthWriter().requestPermission();
+    if (!mounted) return;
+
+    if (outcome == HealthWriteOutcome.success) {
+      await HealthWriter.setEnabled(true);
+      if (!mounted) return;
+      setState(() {
+        _healthWriteEnabled = true;
+        _healthWriteBusy = false;
+        _healthWriteStatus = _HealthWriteStatus.backfilling;
+      });
+      unawaited(_backfillHealthWrites());
+      return;
+    }
+
+    setState(() {
+      _healthWriteEnabled = false;
       _healthWriteBusy = false;
+      _healthWriteStatus = switch (outcome) {
+        HealthWriteOutcome.unavailable => _HealthWriteStatus.unavailable,
+        HealthWriteOutcome.writeFailed => _HealthWriteStatus.writeFailed,
+        HealthWriteOutcome.permissionDenied || HealthWriteOutcome.cancelled =>
+          _HealthWriteStatus.permissionDenied,
+        HealthWriteOutcome.success => _HealthWriteStatus.none,
+      };
     });
   }
+
+  /// Writes all stored nights to Health Connect in the background, once the
+  /// permission has just been granted. Does not touch [_healthWriteBusy]:
+  /// the switch has already settled by the time this runs.
+  Future<void> _backfillHealthWrites() async {
+    final nights = await widget.nightRepository.nightsSince(DateTime(2000));
+    final outcome = await HealthWriter().writeNights(nights);
+    if (!mounted) return;
+    setState(() {
+      _healthWriteStatus =
+          outcome == HealthWriteOutcome.writeFailed ? _HealthWriteStatus.writeFailed : _HealthWriteStatus.none;
+    });
+  }
+
+  String? get _healthWriteStatusMessage => switch (_healthWriteStatus) {
+        _HealthWriteStatus.none => null,
+        _HealthWriteStatus.backfilling => AppStrings.settingsHealthWriteBackfilling,
+        _HealthWriteStatus.permissionDenied => AppStrings.settingsHealthWriteDenied,
+        _HealthWriteStatus.unavailable => AppStrings.settingsHealthWriteUnavailable,
+        _HealthWriteStatus.writeFailed => AppStrings.settingsHealthWriteFailed,
+      };
 
   Future<void> _initReminderPlanner() async {
     final prefs = await SharedPreferences.getInstance();
@@ -237,11 +290,17 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                 ),
                 _SettingsRow(
                   label: AppStrings.settingsHealthWriteToggle,
-                  subtitle: _healthWriteDenied ? AppStrings.settingsHealthWriteDenied : null,
-                  trailing: Switch(
-                    value: _healthWriteEnabled,
-                    onChanged: _healthWriteBusy ? null : _setHealthWriteEnabled,
-                  ),
+                  subtitle: _healthWriteStatusMessage,
+                  trailing: _healthWriteBusy
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Switch(
+                          value: _healthWriteEnabled,
+                          onChanged: _setHealthWriteEnabled,
+                        ),
                 ),
               ],
             ),

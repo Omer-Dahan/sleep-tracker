@@ -44,8 +44,14 @@ class AppStrings {
   static const settingsPermissionNotGranted = 'גישה לנתוני שימוש לא ניתנה';
   static const settingsPermissionGrant = 'הרשאה';
   static const settingsHealthWriteToggle = 'כתיבת שינה ליומן הבריאות';
+  static const settingsHealthWriteBackfilling =
+      'ההרשאה אושרה, הלילות הקודמים מסתנכרנים ברקע אל Health Connect.';
   static const settingsHealthWriteDenied =
       'שמירת נתוני השינה ב-Health Connect לא אושרה, כך שהם לא נשמרים שם.';
+  static const settingsHealthWriteUnavailable =
+      'Health Connect אינו זמין במכשיר הזה, כך שנתוני השינה לא נשמרים שם.';
+  static const settingsHealthWriteFailed =
+      'שמירת נתוני השינה ב-Health Connect נכשלה. ננסה שוב בפעם הבאה.';
   static const settingsRemindersSection = 'תזכורות';
   static const settingsEveningReminder = 'תזכורת לפני השינה';
   static const settingsMorningReminder = 'סיכום בוקר';

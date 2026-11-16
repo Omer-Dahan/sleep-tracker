@@ -7,6 +7,16 @@ const _deniedPrefsKey = 'health_write_permission_denied';
 const _enabledPrefsKey = 'health_write_enabled';
 const _lastSyncedPrefsKey = 'health_write_last_synced_ms';
 
+/// The typed outcome of a Health Connect permission request or write, so the
+/// UI can show the right explanation instead of a bare success/failure bool.
+enum HealthWriteOutcome {
+  success,
+  permissionDenied,
+  cancelled,
+  unavailable,
+  writeFailed,
+}
+
 /// Writes recorded nights to Health Connect. Nothing is written, and the
 /// WRITE_SLEEP permission is never requested, until the user opts in via
 /// [setEnabled].
@@ -15,12 +25,20 @@ class HealthWriter {
 
   final MethodChannel _channel;
 
+  /// Requests the WRITE_SLEEP permission (via the native side) without
+  /// writing any real data, so the caller can learn the outcome of the
+  /// permission flow alone before scheduling the actual backfill.
+  Future<HealthWriteOutcome> requestPermission() => _invoke(const []);
+
   /// Writes [nights] as sleep sessions, requesting the WRITE_SLEEP
-  /// permission (via the native side) if it hasn't been granted yet.
-  /// Returns true on success. If the user denies the permission, records
-  /// that so [isWriteDenied] can surface it in settings, and returns false.
-  Future<bool> writeNights(List<Night> nights) async {
-    if (nights.isEmpty) return true;
+  /// permission (via the native side) if it hasn't been granted yet. Does
+  /// nothing (and reports success) if [nights] is empty.
+  Future<HealthWriteOutcome> writeNights(List<Night> nights) {
+    if (nights.isEmpty) return Future.value(HealthWriteOutcome.success);
+    return _invoke(nights);
+  }
+
+  Future<HealthWriteOutcome> _invoke(List<Night> nights) async {
     final prefs = await SharedPreferences.getInstance();
     try {
       await _channel.invokeMethod<Object?>('writeNights', {
@@ -33,18 +51,27 @@ class HealthWriter {
         ],
       });
       await prefs.setBool(_deniedPrefsKey, false);
-      final latest = nights.map((n) => n.startUtc).reduce((a, b) => a.isAfter(b) ? a : b);
-      final previous = prefs.getInt(_lastSyncedPrefsKey);
-      final latestMs = latest.toUtc().millisecondsSinceEpoch;
-      if (previous == null || latestMs > previous) {
-        await prefs.setInt(_lastSyncedPrefsKey, latestMs);
+      if (nights.isNotEmpty) {
+        final latest = nights.map((n) => n.startUtc).reduce((a, b) => a.isAfter(b) ? a : b);
+        final previous = prefs.getInt(_lastSyncedPrefsKey);
+        final latestMs = latest.toUtc().millisecondsSinceEpoch;
+        if (previous == null || latestMs > previous) {
+          await prefs.setInt(_lastSyncedPrefsKey, latestMs);
+        }
       }
-      return true;
+      return HealthWriteOutcome.success;
     } on PlatformException catch (e) {
-      if (e.code == 'permission_denied') {
-        await prefs.setBool(_deniedPrefsKey, true);
+      switch (e.code) {
+        case 'permission_denied':
+          await prefs.setBool(_deniedPrefsKey, true);
+          return HealthWriteOutcome.permissionDenied;
+        case 'cancelled':
+          return HealthWriteOutcome.cancelled;
+        case 'unavailable':
+          return HealthWriteOutcome.unavailable;
+        default:
+          return HealthWriteOutcome.writeFailed;
       }
-      return false;
     }
   }
 
