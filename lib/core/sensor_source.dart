@@ -108,6 +108,35 @@ abstract class SensorSource {
   Future<List<SensorEvent>> eventsSince(DateTime since);
 }
 
+/// Max time to wait on [SensorSource.register] or [SensorSource.hasPermission]
+/// before giving up on them. Guards callers against a hung native channel
+/// (or, in tests, a fake whose future never completes) blocking the UI
+/// forever instead of landing on a terminal state.
+const sensorSourceCallTimeout = Duration(seconds: 5);
+
+/// Bounds [SensorSource.register] and [SensorSource.hasPermission] to
+/// [sensorSourceCallTimeout], regardless of implementation, so callers
+/// always get a terminal result.
+extension BoundedSensorSource on SensorSource {
+  /// [register], but timing out to [SensorRegistrationOutcome.unavailable]
+  /// (with a reason) instead of hanging past [sensorSourceCallTimeout].
+  Future<SensorRegistrationOutcome> registerBounded() {
+    return register().timeout(
+      sensorSourceCallTimeout,
+      onTimeout: () => const SensorRegistrationOutcome(
+        SensorRegistrationCode.unavailable,
+        'timed out waiting for the sensor source to respond',
+      ),
+    );
+  }
+
+  /// [hasPermission], but timing out to `false` instead of hanging past
+  /// [sensorSourceCallTimeout].
+  Future<bool> hasPermissionBounded() {
+    return hasPermission().timeout(sensorSourceCallTimeout, onTimeout: () => false);
+  }
+}
+
 /// Talks to the native `sheket/sensors` MethodChannel for permission and
 /// registration, and reads events straight out of the `sensor_events` table
 /// that the native side writes into the shared `sheket.db` file.

@@ -109,7 +109,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     });
     final SensorRegistrationOutcome outcome;
     try {
-      outcome = await widget.sensorSource.register();
+      outcome = await widget.sensorSource.registerBounded();
     } catch (e) {
       if (mounted) {
         setState(() {

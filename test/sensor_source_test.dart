@@ -1,7 +1,20 @@
+import 'dart:async';
+
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:sheket/core/sensor_source.dart';
 import 'package:sheket/data/night_repository.dart';
+
+/// A [SensorSource] whose [register]/[hasPermission] never complete, so only
+/// the [BoundedSensorSource] timeout can resolve a call to them.
+class _NeverCompletingSensorSource extends FakeSensorSource {
+  @override
+  Future<SensorRegistrationOutcome> register() => Completer<SensorRegistrationOutcome>().future;
+
+  @override
+  Future<bool> hasPermission() => Completer<bool>().future;
+}
 
 void main() {
   final start = DateTime.utc(2026, 1, 2, 23);
@@ -152,5 +165,30 @@ void main() {
     final recent = await source.eventsSince(start.subtract(const Duration(days: 1)));
     expect(recent, hasLength(1));
     expect(recent.single, isA<SleepSegmentEvent>());
+  });
+
+  test('registerBounded times out to unavailable instead of hanging forever', () {
+    FakeAsync().run((async) {
+      final source = _NeverCompletingSensorSource();
+      SensorRegistrationOutcome? result;
+      unawaited(source.registerBounded().then((value) => result = value));
+
+      async.elapse(sensorSourceCallTimeout);
+
+      expect(result, isNotNull);
+      expect(result!.code, SensorRegistrationCode.unavailable);
+    });
+  });
+
+  test('hasPermissionBounded times out to false instead of hanging forever', () {
+    FakeAsync().run((async) {
+      final source = _NeverCompletingSensorSource();
+      bool? result;
+      unawaited(source.hasPermissionBounded().then((value) => result = value));
+
+      async.elapse(sensorSourceCallTimeout);
+
+      expect(result, isFalse);
+    });
   });
 }

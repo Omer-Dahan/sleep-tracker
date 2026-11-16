@@ -36,6 +36,13 @@ class _GatedThrowingSensorSource extends FakeSensorSource {
   }
 }
 
+/// Simulates a hung native channel: [register] never completes, so only
+/// [BoundedSensorSource.registerBounded]'s timeout can resolve it.
+class _NeverCompletingSensorSource extends FakeSensorSource {
+  @override
+  Future<SensorRegistrationOutcome> register() => Completer<SensorRegistrationOutcome>().future;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   AndroidFlutterLocalNotificationsPlugin.registerWith();
@@ -51,6 +58,22 @@ void main() {
         _ => null,
       },
     );
+  });
+
+  testWidgets('a successful registration turns the toggle on with no status message', (tester) async {
+    final sensorSource = FakeSensorSource();
+    await tester.pumpWidget(_wrap(SettingsScreen(
+      usageSource: FakeUsageSource(),
+      nightRepository: InMemoryNightRepository(),
+      sensorSource: sensorSource,
+    )));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(Switch).at(3));
+    await tester.pumpAndSettle();
+
+    expect((tester.widget(find.byType(Switch).at(3)) as Switch).value, isTrue);
+    expect(find.text(AppStrings.settingsSensorExplanation), findsOneWidget);
   });
 
   testWidgets('a denied permission keeps the toggle off and shows the Hebrew explanation', (tester) async {
@@ -123,5 +146,28 @@ void main() {
 
     expect((tester.widget(find.byType(Switch).at(3)) as Switch).value, isFalse);
     expect(find.text(AppStrings.settingsSensorRequestFailed('Exception: boom')), findsOneWidget);
+  });
+
+  testWidgets(
+      'a native call that never completes lands on unavailable once the bound times out',
+      (tester) async {
+    final sensorSource = _NeverCompletingSensorSource();
+    await tester.pumpWidget(_wrap(SettingsScreen(
+      usageSource: FakeUsageSource(),
+      nightRepository: InMemoryNightRepository(),
+      sensorSource: sensorSource,
+    )));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(Switch).at(3));
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+    await tester.pump(sensorSourceCallTimeout);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect((tester.widget(find.byType(Switch).at(3)) as Switch).value, isFalse);
+    expect(find.text(AppStrings.settingsSensorUnavailable), findsOneWidget);
   });
 }
