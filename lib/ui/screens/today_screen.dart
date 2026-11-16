@@ -150,19 +150,27 @@ class _EmptyStateState extends State<_EmptyState> {
 
   Future<void> _rescan() async {
     setState(() => _scanning = true);
-    await widget.repository.syncFromUsageSource(widget.usageSource);
-    await ScanClock.record();
-    final night = await widget.repository.latestNight();
-    if (!mounted) return;
-    setState(() => _scanning = false);
-    await _loadLastScan();
-    if (!mounted) return;
-    if (night == null) {
+    try {
+      await widget.repository.syncFromUsageSource(widget.usageSource);
+      await ScanClock.record();
+      final night = await widget.repository.latestNight();
+      if (!mounted) return;
+      await _loadLastScan();
+      if (!mounted) return;
+      if (night == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text(AppStrings.todayRescanNoWindowFound)),
+        );
+      } else {
+        widget.onRescanned();
+      }
+    } on Exception {
+      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text(AppStrings.todayRescanNoWindowFound)),
+        const SnackBar(content: Text(AppStrings.todayRescanFailed)),
       );
-    } else {
-      widget.onRescanned();
+    } finally {
+      if (mounted) setState(() => _scanning = false);
     }
   }
 

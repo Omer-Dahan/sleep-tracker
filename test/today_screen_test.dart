@@ -1,12 +1,27 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:sheket/core/models.dart';
 import 'package:sheket/core/usage_source.dart';
 import 'package:sheket/data/night_repository.dart';
 import 'package:sheket/ui/screens/today_screen.dart';
 import 'package:sheket/ui/strings.dart';
 import 'package:sheket/ui/theme/app_theme.dart';
+
+class _ThrowingUsageSource implements UsageSource {
+  @override
+  Future<bool> hasPermission() async => true;
+
+  @override
+  Future<void> openPermissionSettings() async {}
+
+  @override
+  Future<List<ScreenEvent>> queryEvents(DateTime start, DateTime end) async {
+    throw PlatformException(code: 'query_failed');
+  }
+}
 
 Future<InMemoryNightRepository> _seededRepository() async {
   final repository = InMemoryNightRepository();
@@ -102,6 +117,21 @@ void main() {
 
     await tester.scrollUntilVisible(find.text(AppStrings.todayTipsTitle), 300);
     expect(find.text(AppStrings.todayTipsInsufficient), findsOneWidget);
+  });
+
+  testWidgets('recovers the rescan button when the usage query fails', (tester) async {
+    final repository = InMemoryNightRepository();
+    await tester.pumpWidget(
+      _wrap(TodayScreen(repository: repository, usageSource: _ThrowingUsageSource())),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text(AppStrings.todayRescanButton));
+    await tester.pumpAndSettle();
+
+    expect(find.text(AppStrings.todayRescanFailed), findsOneWidget);
+    expect(find.text(AppStrings.todayRescanButton), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
   });
 
   testWidgets('does not overflow when text scaling is doubled', (tester) async {
