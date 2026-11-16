@@ -29,6 +29,10 @@ enum _HealthWriteStatus {
   unexpectedError,
 }
 
+/// What, if anything, to tell the user under the sensor corroboration
+/// toggle.
+enum _SensorCorroborationStatus { none, unavailable, permissionDenied, requestFailed }
+
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
     super.key,
@@ -58,7 +62,8 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   bool _exporting = false;
   bool _sensorCorroborationEnabled = false;
   bool _sensorCorroborationBusy = false;
-  bool _sensorCorroborationDenied = false;
+  _SensorCorroborationStatus _sensorCorroborationStatus = _SensorCorroborationStatus.none;
+  String? _sensorCorroborationFailureReason;
   String _appVersion = '1.0.0';
   Map<Object?, Object?>? _healthDiagnostics;
   static const _diagnosticsChannel = MethodChannel('sheket/diagnostics');
@@ -92,7 +97,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       if (mounted) {
         setState(() {
           _sensorCorroborationEnabled = false;
-          _sensorCorroborationDenied = false;
+          _sensorCorroborationStatus = _SensorCorroborationStatus.none;
         });
       }
       return;
@@ -100,9 +105,23 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
 
     setState(() {
       _sensorCorroborationBusy = true;
-      _sensorCorroborationDenied = false;
+      _sensorCorroborationStatus = _SensorCorroborationStatus.none;
     });
-    final granted = await widget.sensorSource.register();
+    final SensorRegistrationOutcome outcome;
+    try {
+      outcome = await widget.sensorSource.register();
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _sensorCorroborationEnabled = false;
+          _sensorCorroborationBusy = false;
+          _sensorCorroborationStatus = _SensorCorroborationStatus.requestFailed;
+          _sensorCorroborationFailureReason = e.toString();
+        });
+      }
+      return;
+    }
+    final granted = outcome.code == SensorRegistrationCode.success;
     if (granted) {
       await widget.nightRepository.enableSensorCorroboration(widget.sensorSource);
     }
@@ -110,9 +129,24 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     setState(() {
       _sensorCorroborationEnabled = granted;
       _sensorCorroborationBusy = false;
-      _sensorCorroborationDenied = !granted;
+      _sensorCorroborationFailureReason = outcome.message;
+      _sensorCorroborationStatus = switch (outcome.code) {
+        SensorRegistrationCode.success => _SensorCorroborationStatus.none,
+        SensorRegistrationCode.permissionDenied ||
+        SensorRegistrationCode.cancelled => _SensorCorroborationStatus.permissionDenied,
+        SensorRegistrationCode.unavailable => _SensorCorroborationStatus.unavailable,
+        SensorRegistrationCode.requestFailed => _SensorCorroborationStatus.requestFailed,
+      };
     });
   }
+
+  String get _sensorCorroborationSubtitle => switch (_sensorCorroborationStatus) {
+        _SensorCorroborationStatus.none => AppStrings.settingsSensorExplanation,
+        _SensorCorroborationStatus.unavailable => AppStrings.settingsSensorUnavailable,
+        _SensorCorroborationStatus.permissionDenied => AppStrings.settingsSensorDenied,
+        _SensorCorroborationStatus.requestFailed =>
+          AppStrings.settingsSensorRequestFailed(_sensorCorroborationFailureReason ?? ''),
+      };
 
   Future<void> _loadHealthDiagnostics() async {
     final diagnostics = await HealthWriter().rawDiagnostics();
@@ -427,9 +461,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
               children: [
                 _SettingsRow(
                   label: AppStrings.settingsSensorToggle,
-                  subtitle: _sensorCorroborationDenied
-                      ? AppStrings.settingsSensorDenied
-                      : AppStrings.settingsSensorExplanation,
+                  subtitle: _sensorCorroborationSubtitle,
                   trailing: _sensorCorroborationBusy
                       ? const SizedBox(
                           width: 20,

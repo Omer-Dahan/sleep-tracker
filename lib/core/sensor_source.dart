@@ -77,14 +77,32 @@ class SleepClassifyEvent extends SensorEvent {
   final int light;
 }
 
+/// The typed outcome of a sensor registration request, so the UI can show
+/// the right explanation instead of a bare success/failure bool.
+enum SensorRegistrationCode { success, permissionDenied, cancelled, unavailable, requestFailed }
+
+/// Mirrors [SensorRegistrationCode] with the failure message attached for
+/// [SensorRegistrationCode.requestFailed].
+class SensorRegistrationOutcome {
+  const SensorRegistrationOutcome(this.code, [this.message]);
+
+  static const success = SensorRegistrationOutcome(SensorRegistrationCode.success);
+  static const permissionDenied = SensorRegistrationOutcome(SensorRegistrationCode.permissionDenied);
+  static const cancelled = SensorRegistrationOutcome(SensorRegistrationCode.cancelled);
+  static const unavailable = SensorRegistrationOutcome(SensorRegistrationCode.unavailable);
+
+  final SensorRegistrationCode code;
+  final String? message;
+}
+
 /// Source of raw [SensorEvent]s used to corroborate usage-derived nights.
 abstract class SensorSource {
   /// Whether the ACTIVITY_RECOGNITION permission has already been granted.
   Future<bool> hasPermission();
 
   /// Requests the permission if needed, then registers for Sleep API
-  /// updates. Returns whether registration succeeded.
-  Future<bool> register();
+  /// updates.
+  Future<SensorRegistrationOutcome> register();
 
   /// All [SensorEvent]s recorded at or after [since].
   Future<List<SensorEvent>> eventsSince(DateTime since);
@@ -105,9 +123,24 @@ class PlatformSensorSource implements SensorSource {
   }
 
   @override
-  Future<bool> register() async {
-    final registered = await _channel.invokeMethod<bool>('register');
-    return registered ?? false;
+  Future<SensorRegistrationOutcome> register() async {
+    try {
+      await _channel.invokeMethod<bool>('register');
+      return SensorRegistrationOutcome.success;
+    } on PlatformException catch (e) {
+      switch (e.code) {
+        case 'permission_denied':
+          return SensorRegistrationOutcome.permissionDenied;
+        case 'cancelled':
+          return SensorRegistrationOutcome.cancelled;
+        case 'unavailable':
+          return SensorRegistrationOutcome.unavailable;
+        default:
+          return SensorRegistrationOutcome(SensorRegistrationCode.requestFailed, e.message ?? e.code);
+      }
+    } catch (e) {
+      return SensorRegistrationOutcome(SensorRegistrationCode.requestFailed, e.toString());
+    }
   }
 
   @override
@@ -142,15 +175,21 @@ class FakeSensorSource implements SensorSource {
   final List<SensorEvent> _events;
   bool permissionGranted = false;
 
+  /// What [register] should report; tests set this to simulate the other
+  /// outcomes native registration can return.
+  SensorRegistrationOutcome registerOutcome = SensorRegistrationOutcome.success;
+
   void addEvent(SensorEvent event) => _events.add(event);
 
   @override
   Future<bool> hasPermission() async => permissionGranted;
 
   @override
-  Future<bool> register() async {
-    permissionGranted = true;
-    return true;
+  Future<SensorRegistrationOutcome> register() async {
+    if (registerOutcome.code == SensorRegistrationCode.success) {
+      permissionGranted = true;
+    }
+    return registerOutcome;
   }
 
   @override

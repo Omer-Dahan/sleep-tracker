@@ -136,7 +136,7 @@ void main() {
   test('FakeSensorSource filters events by timestamp and tracks permission', () async {
     final source = FakeSensorSource();
     expect(await source.hasPermission(), isFalse);
-    expect(await source.register(), isTrue);
+    expect((await source.register()).code, SensorRegistrationCode.success);
     expect(await source.hasPermission(), isTrue);
 
     source.addEvent(SleepSegmentEvent(startUtc: start, endUtc: end, status: 1));

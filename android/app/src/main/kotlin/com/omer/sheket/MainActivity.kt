@@ -120,8 +120,11 @@ class MainActivity : FlutterActivity() {
         pendingSensorResult = null
         if (result == null) return
 
-        val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
-        if (!granted) {
+        if (grantResults.isEmpty()) {
+            result.error("cancelled", "Activity recognition permission request was cancelled", null)
+            return
+        }
+        if (grantResults[0] != PackageManager.PERMISSION_GRANTED) {
             result.error("permission_denied", "Activity recognition permission denied", null)
             return
         }
@@ -222,7 +225,14 @@ class MainActivity : FlutterActivity() {
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, sensorsChannelName).setMethodCallHandler { call, result ->
             when (call.method) {
-                "hasPermission" -> result.success(hasActivityRecognitionPermission())
+                "hasPermission" -> {
+                    try {
+                        result.success(hasActivityRecognitionPermission())
+                    } catch (e: Exception) {
+                        NativeErrorLog.record(this, "MainActivity", e)
+                        result.error("request_failed", e.message, null)
+                    }
+                }
                 "register" -> requestSensorPermissionThenRegister(OneShotResult(result))
                 else -> result.notImplemented()
             }
@@ -381,7 +391,7 @@ class MainActivity : FlutterActivity() {
 
     private fun requestSensorPermissionThenRegister(result: OneShotResult) {
         if (GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(this) != ConnectionResult.SUCCESS) {
-            result.error("play_services_unavailable", "Google Play services is not available on this device", null)
+            result.error("unavailable", "Google Play services is not available on this device", null)
             return
         }
         if (hasActivityRecognitionPermission()) {
@@ -389,11 +399,17 @@ class MainActivity : FlutterActivity() {
             return
         }
         pendingSensorResult = result
-        ActivityCompat.requestPermissions(
-            this,
-            arrayOf(ACTIVITY_RECOGNITION_PERMISSION),
-            ACTIVITY_RECOGNITION_PERMISSION_REQUEST_CODE,
-        )
+        try {
+            ActivityCompat.requestPermissions(
+                this,
+                arrayOf(ACTIVITY_RECOGNITION_PERMISSION),
+                ACTIVITY_RECOGNITION_PERMISSION_REQUEST_CODE,
+            )
+        } catch (e: Exception) {
+            pendingSensorResult = null
+            NativeErrorLog.record(this, "MainActivity", e)
+            result.error("request_failed", e.message, null)
+        }
     }
 
     private fun registerSleepSensorUpdates(result: OneShotResult) {
@@ -410,14 +426,14 @@ class MainActivity : FlutterActivity() {
                 .addOnSuccessListener { result.success(true) }
                 .addOnFailureListener { e ->
                     NativeErrorLog.record(this, "MainActivity", e)
-                    result.error("sensors_api_unavailable", e.message, null)
+                    result.error("request_failed", e.message, null)
                 }
         } catch (e: NoClassDefFoundError) {
             NativeErrorLog.record(this, "MainActivity", RuntimeException(e))
-            result.error("sensors_api_unavailable", "Activity recognition API is not available on this device", null)
+            result.error("unavailable", "Activity recognition API is not available on this device", null)
         } catch (e: Exception) {
             NativeErrorLog.record(this, "MainActivity", e)
-            result.error("sensors_registration_failed", e.message, null)
+            result.error("request_failed", e.message, null)
         }
     }
 }

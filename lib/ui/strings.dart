@@ -77,7 +77,10 @@ class AppStrings {
       'חיישן התנועה של הטלפון עוזר לאמת את שעות השינה שזוהו משימוש במסך. '
       'כל העיבוד מתבצע על המכשיר בלבד ואינו נשלח לשום שרת.';
   static const settingsSensorDenied =
-      'ההרשאה לחיישן התנועה לא ניתנה, כך שהלילות לא מאומתים מחיישנים.';
+      'הרשאת חיישני התנועה לא ניתנה, ולכן האימות כבוי.';
+  static const settingsSensorUnavailable =
+      'שירותי גוגל לחיישנים לא זמינים במכשיר הזה, ולכן אי אפשר לאמת את השינה מול התנועה.';
+  static String settingsSensorRequestFailed(String reason) => 'האימות נכשל: $reason.';
   static const settingsRemindersSection = 'תזכורות';
   static const settingsEveningReminder = 'תזכורת לפני השינה';
   static const settingsMorningReminder = 'סיכום בוקר';
