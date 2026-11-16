@@ -1,15 +1,23 @@
 package com.omer.sheket
 
 import android.app.AppOpsManager
+import android.app.PendingIntent
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Process
 import android.provider.Settings
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.metadata.Metadata
 import androidx.lifecycle.lifecycleScope
+import com.google.android.gms.common.ConnectionResult
+import com.google.android.gms.common.GoogleApiAvailability
+import com.google.android.gms.location.ActivityRecognition
+import com.google.android.gms.location.SleepSegmentRequest
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -22,6 +30,8 @@ class MainActivity : FlutterActivity() {
     companion object {
         private const val HEALTH_PERMISSION_REQUEST_CODE = 9001
         private const val HEALTH_CONNECT_PROVIDER_PACKAGE = "com.google.android.apps.healthdata"
+        private const val ACTIVITY_RECOGNITION_PERMISSION_REQUEST_CODE = 9002
+        private const val ACTIVITY_RECOGNITION_PERMISSION = "android.permission.ACTIVITY_RECOGNITION"
     }
 
     /** Wraps a [MethodChannel.Result] so it can only ever be replied to once. */
@@ -44,6 +54,7 @@ class MainActivity : FlutterActivity() {
     private val channelName = "sheket/usage"
     private val healthChannelName = "sheket/health"
     private val diagnosticsChannelName = "sheket/diagnostics"
+    private val sensorsChannelName = "sheket/sensors"
     private val writeSleepPermission =
         setOf(androidx.health.connect.client.permission.HealthPermission.getWritePermission(SleepSessionRecord::class))
 
@@ -51,6 +62,7 @@ class MainActivity : FlutterActivity() {
 
     private var pendingNights: List<Pair<Long, Long>>? = null
     private var pendingResult: OneShotResult? = null
+    private var pendingSensorResult: OneShotResult? = null
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
@@ -95,6 +107,25 @@ class MainActivity : FlutterActivity() {
         }
 
         writeNights(nights, result)
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != ACTIVITY_RECOGNITION_PERMISSION_REQUEST_CODE) return
+        val result = pendingSensorResult
+        pendingSensorResult = null
+        if (result == null) return
+
+        val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            result.error("permission_denied", "Activity recognition permission denied", null)
+            return
+        }
+        registerSleepSensorUpdates(result)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -186,6 +217,13 @@ class MainActivity : FlutterActivity() {
                         result.error("version_failed", e.message, null)
                     }
                 }
+                else -> result.notImplemented()
+            }
+        }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, sensorsChannelName).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "hasPermission" -> result.success(hasActivityRecognitionPermission())
+                "register" -> requestSensorPermissionThenRegister(OneShotResult(result))
                 else -> result.notImplemented()
             }
         }
@@ -332,4 +370,54 @@ class MainActivity : FlutterActivity() {
         UsageEventsReader.query(this, startMs, endMs).map { event ->
             mapOf("type" to event.type.name, "ts" to event.timestampMs)
         }
+
+    private fun hasActivityRecognitionPermission(): Boolean =
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            true
+        } else {
+            ContextCompat.checkSelfPermission(this, ACTIVITY_RECOGNITION_PERMISSION) ==
+                PackageManager.PERMISSION_GRANTED
+        }
+
+    private fun requestSensorPermissionThenRegister(result: OneShotResult) {
+        if (GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(this) != ConnectionResult.SUCCESS) {
+            result.error("play_services_unavailable", "Google Play services is not available on this device", null)
+            return
+        }
+        if (hasActivityRecognitionPermission()) {
+            registerSleepSensorUpdates(result)
+            return
+        }
+        pendingSensorResult = result
+        ActivityCompat.requestPermissions(
+            this,
+            arrayOf(ACTIVITY_RECOGNITION_PERMISSION),
+            ACTIVITY_RECOGNITION_PERMISSION_REQUEST_CODE,
+        )
+    }
+
+    private fun registerSleepSensorUpdates(result: OneShotResult) {
+        try {
+            val intent = Intent(this, SleepSensorReceiver::class.java)
+            val pendingIntent = PendingIntent.getBroadcast(
+                this,
+                0,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+            )
+            ActivityRecognition.getClient(this)
+                .requestSleepSegmentUpdates(pendingIntent, SleepSegmentRequest.getDefaultSleepSegmentRequest())
+                .addOnSuccessListener { result.success(true) }
+                .addOnFailureListener { e ->
+                    NativeErrorLog.record(this, "MainActivity", e)
+                    result.error("sensors_api_unavailable", e.message, null)
+                }
+        } catch (e: NoClassDefFoundError) {
+            NativeErrorLog.record(this, "MainActivity", RuntimeException(e))
+            result.error("sensors_api_unavailable", "Activity recognition API is not available on this device", null)
+        } catch (e: Exception) {
+            NativeErrorLog.record(this, "MainActivity", e)
+            result.error("sensors_registration_failed", e.message, null)
+        }
+    }
 }
