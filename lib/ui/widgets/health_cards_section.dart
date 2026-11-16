@@ -32,6 +32,16 @@ class HealthCardsSection extends StatelessWidget {
           return cardFor(HealthCardId.eveningLight);
         case selection.HealthCard.keepRhythm:
           return cardFor(HealthCardId.keepRhythm);
+        case selection.HealthCard.napLength:
+          return cardFor(HealthCardId.napLength);
+        case selection.HealthCard.roomTemperature:
+          return cardFor(HealthCardId.roomTemperature);
+        case selection.HealthCard.alcohol:
+          return cardFor(HealthCardId.alcohol);
+        case selection.HealthCard.screens:
+          return cardFor(HealthCardId.screens);
+        case selection.HealthCard.exerciseTiming:
+          return cardFor(HealthCardId.exerciseTiming);
       }
     }).toList();
 
@@ -73,6 +83,16 @@ class _HealthCardTile extends StatelessWidget {
         return AppStrings.todayTipEveningLightTitle;
       case HealthCardId.keepRhythm:
         return AppStrings.todayTipKeepRhythmTitle;
+      case HealthCardId.napLength:
+        return AppStrings.todayTipNapLengthTitle;
+      case HealthCardId.roomTemperature:
+        return AppStrings.todayTipRoomTemperatureTitle;
+      case HealthCardId.alcohol:
+        return AppStrings.todayTipAlcoholTitle;
+      case HealthCardId.screens:
+        return AppStrings.todayTipScreensTitle;
+      case HealthCardId.exerciseTiming:
+        return AppStrings.todayTipExerciseTimingTitle;
     }
   }
 
@@ -88,6 +108,16 @@ class _HealthCardTile extends StatelessWidget {
         return AppStrings.todayTipEveningLightBody;
       case HealthCardId.keepRhythm:
         return AppStrings.todayTipKeepRhythmBody;
+      case HealthCardId.napLength:
+        return AppStrings.todayTipNapLengthBody;
+      case HealthCardId.roomTemperature:
+        return AppStrings.todayTipRoomTemperatureBody;
+      case HealthCardId.alcohol:
+        return AppStrings.todayTipAlcoholBody;
+      case HealthCardId.screens:
+        return AppStrings.todayTipScreensBody;
+      case HealthCardId.exerciseTiming:
+        return AppStrings.todayTipExerciseTimingBody;
     }
   }
 
@@ -103,6 +133,16 @@ class _HealthCardTile extends StatelessWidget {
         return AppStrings.todayTipEveningLightAction;
       case HealthCardId.keepRhythm:
         return AppStrings.todayTipKeepRhythmAction;
+      case HealthCardId.napLength:
+        return AppStrings.todayTipNapLengthAction;
+      case HealthCardId.roomTemperature:
+        return AppStrings.todayTipRoomTemperatureAction;
+      case HealthCardId.alcohol:
+        return AppStrings.todayTipAlcoholAction;
+      case HealthCardId.screens:
+        return AppStrings.todayTipScreensAction;
+      case HealthCardId.exerciseTiming:
+        return AppStrings.todayTipExerciseTimingAction;
     }
   }
 

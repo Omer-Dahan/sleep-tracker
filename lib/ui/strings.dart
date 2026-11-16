@@ -70,6 +70,31 @@ class AppStrings {
       'שעות קבועות ושבע שעות ומעלה הן בדיוק מה שההמלצות מבקשות.';
   static const todayTipKeepRhythmAction =
       'השאירו את שעת השכיבה של השבוע כמו שהיא.';
+  static const todayTipNapLengthTitle = 'תנומה קצרה ומוקדמת';
+  static const todayTipNapLengthBody =
+      'כמה לילות קצרים ברצף נוטים להוביל לתנומות ארוכות שפוגעות בשינה הבאה.';
+  static const todayTipNapLengthAction =
+      'אם מתנמנמים ביום, הגבילו לכחצי שעה ולפני השעה שלוש.';
+  static const todayTipRoomTemperatureTitle = 'חדר קריר יותר';
+  static const todayTipRoomTemperatureBody =
+      'התעוררויות חוזרות בלילה קשורות לעיתים לטמפרטורת חדר גבוהה מהנדרש לשינה.';
+  static const todayTipRoomTemperatureAction =
+      'כוונו את החדר לכ-19 מעלות לפני השכיבה.';
+  static const todayTipAlcoholTitle = 'בלי אלכוהול לפני השינה';
+  static const todayTipAlcoholBody =
+      'שתייה בשעות שלפני השינה בשבוע עם שעות שכיבה לא סדירות קשורה ליותר התעוררויות.';
+  static const todayTipAlcoholAction =
+      'הימנעו מאלכוהול בשלוש השעות שלפני השכיבה.';
+  static const todayTipScreensTitle = 'הפסקה מהמסך';
+  static const todayTipScreensBody =
+      'תוכן מרגש או מודיעים במסך לפני השינה מעלים עוררות ומקשים על הירדמות רצופה.';
+  static const todayTipScreensAction =
+      'סגרו התראות ועברו לפעילות רגועה בלי מסך לפני השכיבה.';
+  static const todayTipExerciseTimingTitle = 'פעילות גופנית מוקדמת יותר';
+  static const todayTipExerciseTimingBody =
+      'פעילות גופנית מאומצת סמוך לשעת השכיבה קשורה לשינה מופרעת יותר.';
+  static const todayTipExerciseTimingAction =
+      'סיימו פעילות מאומצת לפחות שעתיים לפני השינה.';
 
   static const chartsTitle = 'גרפים';
   static const chartsPlaceholder = 'אין עדיין מספיק נתונים להצגת גרפים';

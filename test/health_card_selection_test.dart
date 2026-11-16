@@ -88,5 +88,75 @@ void main() {
       final result = selectHealthCards(night: week.last, week: week);
       expect(result, [HealthCard.keepRhythm]);
     });
+
+    test('a week with mostly short nights adds napLength', () async {
+      final week = <Night>[
+        await _nightAt(DateTime(2024, 1, 1, 23, 0), duration: const Duration(hours: 6)),
+        await _nightAt(DateTime(2024, 1, 2, 23, 0), duration: const Duration(hours: 6)),
+        await _nightAt(DateTime(2024, 1, 3, 23, 0), duration: const Duration(hours: 6)),
+      ];
+      final result = selectHealthCards(night: week.last, week: week);
+      expect(result, contains(HealthCard.napLength));
+    });
+
+    test('a calm week with no short nights does not add napLength', () async {
+      final week = <Night>[
+        await _nightAt(DateTime(2024, 1, 1, 23, 0), duration: const Duration(hours: 9)),
+        await _nightAt(DateTime(2024, 1, 2, 23, 0), duration: const Duration(hours: 9)),
+        await _nightAt(DateTime(2024, 1, 3, 23, 0), duration: const Duration(hours: 9)),
+      ];
+      final result = selectHealthCards(night: week.last, week: week);
+      expect(result, isNot(contains(HealthCard.napLength)));
+    });
+
+    test('a week with a high average of awakenings adds roomTemperature', () async {
+      final week = <Night>[
+        await _nightAt(DateTime(2024, 1, 1, 23, 0), duration: const Duration(hours: 9), awakenings: 3),
+        await _nightAt(DateTime(2024, 1, 2, 23, 0), duration: const Duration(hours: 9), awakenings: 3),
+        await _nightAt(DateTime(2024, 1, 3, 23, 0), duration: const Duration(hours: 9), awakenings: 3),
+      ];
+      final result = selectHealthCards(night: week.last, week: week);
+      expect(result, contains(HealthCard.roomTemperature));
+    });
+
+    test('a week with a low average of awakenings does not add roomTemperature', () async {
+      final week = <Night>[
+        await _nightAt(DateTime(2024, 1, 1, 23, 0), duration: const Duration(hours: 9)),
+        await _nightAt(DateTime(2024, 1, 2, 23, 0), duration: const Duration(hours: 9)),
+        await _nightAt(DateTime(2024, 1, 3, 23, 0), duration: const Duration(hours: 9)),
+      ];
+      final result = selectHealthCards(night: week.last, week: week);
+      expect(result, isNot(contains(HealthCard.roomTemperature)));
+    });
+
+    test('unstable bedtime plus awakenings adds alcohol', () async {
+      final n1 = await _nightAt(DateTime(2024, 1, 1, 23, 30));
+      final n2 = await _nightAt(DateTime(2024, 1, 2, 0, 30));
+      final n3 = await _nightAt(DateTime(2024, 1, 3, 1, 30), awakenings: 2);
+      final week = [n1, n2, n3];
+      final result = selectHealthCards(night: n3, week: week);
+      expect(result, contains(HealthCard.alcohol));
+    });
+
+    test('unstable bedtime without extra awakenings does not add alcohol', () async {
+      final n1 = await _nightAt(DateTime(2024, 1, 1, 23, 30));
+      final n2 = await _nightAt(DateTime(2024, 1, 2, 0, 30));
+      final n3 = await _nightAt(DateTime(2024, 1, 3, 1, 30));
+      final week = [n1, n2, n3];
+      final result = selectHealthCards(night: n3, week: week);
+      expect(result, isNot(contains(HealthCard.alcohol)));
+    });
+
+    test('severe awakenings adds screens and exerciseTiming', () async {
+      final night = await _nightAt(DateTime(2024, 1, 1, 23, 0), awakenings: 6);
+      final result = selectHealthCards(night: night, week: [night]);
+      expect(result, containsAll([HealthCard.screens, HealthCard.exerciseTiming]));
+    });
+
+    test('a night with no data for weekly patterns never shows history-based cards', () async {
+      final night = await _nightAt(DateTime(2024, 1, 1, 23, 0), duration: const Duration(hours: 9));
+      final result = selectHealthCards(night: night, week: [night]);
+      expect(result, isEmpty);
+    });
   });
 }

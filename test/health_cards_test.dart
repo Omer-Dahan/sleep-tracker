@@ -10,6 +10,11 @@ void main() {
       AppStrings.todayTipCaffeineCutoffAction,
       AppStrings.todayTipEveningLightAction,
       AppStrings.todayTipKeepRhythmAction,
+      AppStrings.todayTipNapLengthAction,
+      AppStrings.todayTipRoomTemperatureAction,
+      AppStrings.todayTipAlcoholAction,
+      AppStrings.todayTipScreensAction,
+      AppStrings.todayTipExerciseTimingAction,
       AppStrings.todayTipsInsufficient,
     ];
     for (final action in actions) {
@@ -55,4 +60,38 @@ void main() {
       expect(cardFor(id).id, id);
     }
   });
+
+  test('every card has a non-empty source line, a unique id and a resolvable action', () {
+    final seenIds = <HealthCardId>{};
+    for (final card in healthCards) {
+      expect(card.sourceLine.trim(), isNotEmpty, reason: '${card.id} must have a source line');
+      expect(seenIds.add(card.id), isTrue, reason: '${card.id} must be unique');
+      expect(_actionFor(card.id).trim(), isNotEmpty, reason: '${card.id} must resolve to an action');
+    }
+  });
+}
+
+String _actionFor(HealthCardId id) {
+  switch (id) {
+    case HealthCardId.fixedWakeTime:
+      return AppStrings.todayTipFixedWakeTimeAction;
+    case HealthCardId.eveningAnchor:
+      return AppStrings.todayTipEveningAnchorAction;
+    case HealthCardId.caffeineCutoff:
+      return AppStrings.todayTipCaffeineCutoffAction;
+    case HealthCardId.eveningLight:
+      return AppStrings.todayTipEveningLightAction;
+    case HealthCardId.keepRhythm:
+      return AppStrings.todayTipKeepRhythmAction;
+    case HealthCardId.napLength:
+      return AppStrings.todayTipNapLengthAction;
+    case HealthCardId.roomTemperature:
+      return AppStrings.todayTipRoomTemperatureAction;
+    case HealthCardId.alcohol:
+      return AppStrings.todayTipAlcoholAction;
+    case HealthCardId.screens:
+      return AppStrings.todayTipScreensAction;
+    case HealthCardId.exerciseTiming:
+      return AppStrings.todayTipExerciseTimingAction;
+  }
 }
