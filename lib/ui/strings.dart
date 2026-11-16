@@ -43,6 +43,7 @@ class AppStrings {
   static const settingsPermissionGranted = 'גישה לנתוני שימוש ניתנה';
   static const settingsPermissionNotGranted = 'גישה לנתוני שימוש לא ניתנה';
   static const settingsPermissionGrant = 'הרשאה';
+  static const settingsHealthWriteToggle = 'כתיבת שינה ליומן הבריאות';
   static const settingsHealthWriteDenied =
       'שמירת נתוני השינה ב-Health Connect לא אושרה, כך שהם לא נשמרים שם.';
   static const settingsRemindersSection = 'תזכורות';

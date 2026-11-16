@@ -26,7 +26,9 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObserver {
   bool? _permissionGranted;
+  bool _healthWriteEnabled = false;
   bool _healthWriteDenied = false;
+  bool _healthWriteBusy = false;
   ReminderPlanner? _planner;
   bool _eveningEnabled = true;
   bool _morningEnabled = true;
@@ -40,7 +42,10 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     WidgetsBinding.instance.addObserver(this);
     _checkPermission();
     _initReminderPlanner();
-    _checkHealthWritePermission();
+    // Read-only: never touches Health Connect itself, so app launch (which
+    // mounts this screen immediately) can never be affected by a missing or
+    // broken Health Connect.
+    _checkHealthWriteState();
   }
 
   @override
@@ -53,7 +58,8 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _checkPermission();
-      _checkHealthWritePermission();
+      _checkHealthWriteState();
+      _syncHealthWritesIfEnabled();
     }
   }
 
@@ -62,9 +68,49 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     if (mounted) setState(() => _permissionGranted = granted);
   }
 
-  Future<void> _checkHealthWritePermission() async {
+  Future<void> _checkHealthWriteState() async {
+    final enabled = await HealthWriter.isEnabled();
     final denied = await HealthWriter.isWriteDenied();
-    if (mounted) setState(() => _healthWriteDenied = denied);
+    if (mounted) {
+      setState(() {
+        _healthWriteEnabled = enabled;
+        _healthWriteDenied = denied;
+      });
+    }
+  }
+
+  /// Writes any nights recorded since the last successful sync, if the user
+  /// has opted in. Only called on an app-lifecycle resume, never during
+  /// initial launch, so a missing or broken Health Connect can never affect
+  /// startup.
+  Future<void> _syncHealthWritesIfEnabled() async {
+    if (!await HealthWriter.isEnabled()) return;
+    final since = await HealthWriter.lastSyncedStart();
+    final nights = await widget.nightRepository.nightsSince(
+      since == null ? DateTime(2000) : since.add(const Duration(milliseconds: 1)),
+    );
+    await HealthWriter().writeNights(nights);
+  }
+
+  Future<void> _setHealthWriteEnabled(bool value) async {
+    if (_healthWriteBusy) return;
+    setState(() => _healthWriteBusy = true);
+    if (!value) {
+      await HealthWriter.setEnabled(false);
+      if (mounted) setState(() => _healthWriteEnabled = _healthWriteBusy = false);
+      return;
+    }
+
+    final nights = await widget.nightRepository.nightsSince(DateTime(2000));
+    final granted = await HealthWriter().writeNights(nights);
+    final denied = await HealthWriter.isWriteDenied();
+    if (granted) await HealthWriter.setEnabled(true);
+    if (!mounted) return;
+    setState(() {
+      _healthWriteEnabled = granted;
+      _healthWriteDenied = !granted && denied;
+      _healthWriteBusy = false;
+    });
   }
 
   Future<void> _initReminderPlanner() async {
@@ -174,8 +220,14 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                           child: const Text(AppStrings.settingsPermissionGrant),
                         ),
                 ),
-                if (_healthWriteDenied)
-                  _SettingsRow(label: AppStrings.settingsHealthWriteDenied),
+                _SettingsRow(
+                  label: AppStrings.settingsHealthWriteToggle,
+                  subtitle: _healthWriteDenied ? AppStrings.settingsHealthWriteDenied : null,
+                  trailing: Switch(
+                    value: _healthWriteEnabled,
+                    onChanged: _healthWriteBusy ? null : _setHealthWriteEnabled,
+                  ),
+                ),
               ],
             ),
             const SizedBox(height: AppSpacing.xxl),
