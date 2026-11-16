@@ -50,6 +50,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   String? _eveningDenialReason;
   bool _exporting = false;
   String _appVersion = '1.0.0';
+  Map<Object?, Object?>? _healthDiagnostics;
   static const _diagnosticsChannel = MethodChannel('sheket/diagnostics');
 
   @override
@@ -63,6 +64,13 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     // broken Health Connect.
     _checkHealthWriteState();
     _loadAppVersion();
+  }
+
+  Future<void> _loadHealthDiagnostics() async {
+    final diagnostics = await HealthWriter().rawDiagnostics();
+    if (diagnostics != null && mounted) {
+      setState(() => _healthDiagnostics = diagnostics);
+    }
   }
 
   Future<void> _loadAppVersion() async {
@@ -379,6 +387,22 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
                       : const Icon(Icons.ios_share),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.xxl),
+            _SettingsSection(
+              title: AppStrings.settingsDiagnosticsSection,
+              children: [
+                _SettingsRow(
+                  label: AppStrings.settingsDiagnosticsHealthConnect,
+                  subtitle: _healthDiagnostics == null
+                      ? null
+                      : 'status=${_healthDiagnostics!['status']}, '
+                          'providerInstalled=${_healthDiagnostics!['providerInstalled']}, '
+                          'sdkInt=${_healthDiagnostics!['sdkInt']}',
+                  actionLabel: AppStrings.settingsDiagnosticsCheck,
+                  onAction: () => _loadHealthDiagnostics(),
                 ),
               ],
             ),

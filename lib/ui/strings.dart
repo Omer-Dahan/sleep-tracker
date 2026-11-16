@@ -74,6 +74,9 @@ class AppStrings {
       'כל הנתונים נשארים על המכשיר שלך בלבד. האפליקציה לא שולחת אותם לאף שרת, '
       'ואין צורך בחיבור לאינטרנט כדי להשתמש בה.';
   static const settingsAbout = 'גרסת אפליקציה';
+  static const settingsDiagnosticsSection = 'אבחון';
+  static const settingsDiagnosticsHealthConnect = 'מצב גולמי של Health Connect';
+  static const settingsDiagnosticsCheck = 'בדיקה';
 
   static const permissionTitle = 'גישה לנתוני שימוש';
   static const permissionBody =

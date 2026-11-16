@@ -86,6 +86,17 @@ class HealthWriter {
   /// install or update it without leaving the app.
   Future<void> openHealthConnectStore() => _channel.invokeMethod<void>('openHealthConnectStore');
 
+  /// The raw Health Connect SDK status, whether its provider package is
+  /// installed, and the Android SDK level, straight from the native side,
+  /// for on-device diagnostics only. Null if the native call fails.
+  Future<Map<Object?, Object?>?> rawDiagnostics() async {
+    try {
+      return await _channel.invokeMapMethod<Object?, Object?>('healthConnectStatus');
+    } on PlatformException {
+      return null;
+    }
+  }
+
   /// Whether the last write attempt was refused because the Health Connect
   /// permission was denied.
   static Future<bool> isWriteDenied() async {

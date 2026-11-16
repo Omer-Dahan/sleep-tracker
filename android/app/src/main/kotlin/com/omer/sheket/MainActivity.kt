@@ -298,7 +298,7 @@ class MainActivity : FlutterActivity() {
         } catch (e: android.content.pm.PackageManager.NameNotFoundException) {
             false
         }
-        return mapOf("status" to status, "providerInstalled" to installed)
+        return mapOf("status" to status, "providerInstalled" to installed, "sdkInt" to Build.VERSION.SDK_INT)
     }
 
     private fun openHealthConnectStore() {
