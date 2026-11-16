@@ -170,38 +170,53 @@ class NightCorroboration {
   const NightCorroboration({
     required this.supported,
     required this.confidence,
+    required this.overlapMinutes,
     required this.conflict,
   });
 
-  /// No successful sensor sleep segment overlapped the night window at all.
+  /// No sensor event at all overlapped the night window.
   static const noData = NightCorroboration(
     supported: false,
     confidence: 0,
+    overlapMinutes: 0,
     conflict: false,
   );
 
-  /// Sensor data agrees the device owner was asleep for most of the window.
+  /// Sensor data agrees the device owner was asleep for most of the window:
+  /// the sleep segments overlap at least 60% of it and the mean classify
+  /// confidence inside it is at least 0.5.
   final bool supported;
 
-  /// Fraction of the night window covered by successful sensor sleep
-  /// segments, from 0.0 to 1.0.
+  /// Mean [SleepClassifyEvent.confidence] (scaled to 0.0-1.0) across classify
+  /// events inside the window, or 0.0 if there were none.
   final double confidence;
 
-  /// Sensor data overlapped the window but covered too little of it to
-  /// agree with the usage-derived night.
+  /// Minutes of the window covered by successful sensor sleep segments.
+  final int overlapMinutes;
+
+  /// The sensor segments say the device owner was mostly awake (more than
+  /// 40% of the window uncovered) while usage data says they were asleep.
   final bool conflict;
 }
 
-/// Overlap ratio at or above this corroborates the night.
-const _supportThreshold = 0.5;
+/// A night is supported when sensor sleep segments overlap at least this
+/// fraction of the window.
+const _overlapSupportThreshold = 0.60;
 
-/// Merges [events] against [night]'s window: sums the overlap between
-/// successful [SleepSegmentEvent]s and the night, as a fraction of the
-/// night's duration. Overlapping segments are merged before summing, so a
-/// gap-filled run of short segments can't inflate the ratio past 1.0. A
-/// ratio at or above [_supportThreshold] corroborates the night; any lower
-/// ratio with at least one overlapping segment conflicts with it; no
-/// overlapping segment at all means there's no sensor data for this night.
+/// ...and the mean classify confidence inside the window is at least this.
+const _confidenceSupportThreshold = 0.5;
+
+/// Merges [events] against [night]'s window per the sensor-corroboration
+/// merge rule: sums the overlap between successful [SleepSegmentEvent]s and
+/// the window (merging overlapping segments first, so a gap-filled run of
+/// short segments can't inflate the ratio past 1.0), and averages the
+/// [SleepClassifyEvent.confidence] of classify events inside the window.
+/// No sensor event at all overlapping the window means there's no data for
+/// this night. Otherwise, an overlap ratio below [_overlapSupportThreshold]
+/// means the sensor reports the device owner mostly awake, which conflicts
+/// with the usage-derived night; at or above it, the night is supported
+/// only if the mean classify confidence also clears
+/// [_confidenceSupportThreshold].
 NightCorroboration corroborateNight(Night night, List<SensorEvent> events) {
   final segments =
       events
@@ -215,7 +230,15 @@ NightCorroboration corroborateNight(Night night, List<SensorEvent> events) {
           .toList()
         ..sort((a, b) => a.startUtc.compareTo(b.startUtc));
 
-  if (segments.isEmpty) return NightCorroboration.noData;
+  final classifications = events.whereType<SleepClassifyEvent>().where(
+    (event) =>
+        !event.timestampUtc.isBefore(night.startUtc) &&
+        event.timestampUtc.isBefore(night.endUtc),
+  );
+
+  if (segments.isEmpty && classifications.isEmpty) {
+    return NightCorroboration.noData;
+  }
 
   var overlap = Duration.zero;
   DateTime? mergedStart;
@@ -244,13 +267,20 @@ NightCorroboration corroborateNight(Night night, List<SensorEvent> events) {
   }
   flush();
 
-  final ratio = (overlap.inMilliseconds / night.duration.inMilliseconds).clamp(
-    0.0,
-    1.0,
-  );
+  final overlapRatio = (overlap.inMilliseconds / night.duration.inMilliseconds)
+      .clamp(0.0, 1.0);
+  final meanConfidence = classifications.isEmpty
+      ? 0.0
+      : classifications.map((event) => event.confidence / 100).reduce((a, b) => a + b) /
+            classifications.length;
+
+  final conflict = overlapRatio < _overlapSupportThreshold;
+  final supported = !conflict && meanConfidence >= _confidenceSupportThreshold;
+
   return NightCorroboration(
-    supported: ratio >= _supportThreshold,
-    confidence: ratio,
-    conflict: ratio < _supportThreshold,
+    supported: supported,
+    confidence: meanConfidence,
+    overlapMinutes: overlap.inMinutes,
+    conflict: conflict,
   );
 }

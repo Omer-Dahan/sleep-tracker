@@ -434,6 +434,12 @@ void main() {
               endUtc: end.toUtc(),
               status: 1,
             ),
+            SleepClassifyEvent(
+              timestampUtc: start.toUtc().add(const Duration(hours: 2)),
+              confidence: 100,
+              motion: 0,
+              light: 0,
+            ),
           ]),
         );
 
@@ -480,6 +486,12 @@ void main() {
         endUtc: supportedNightEnd,
         status: 1,
       ),
+      SleepClassifyEvent(
+        timestampUtc: supportedNightStart.add(const Duration(hours: 2)),
+        confidence: 100,
+        motion: 0,
+        light: 0,
+      ),
     ]);
 
     await repository.enableSensorCorroboration(
@@ -499,7 +511,12 @@ void main() {
     // backfill itself would never produce from this source must survive.
     await repository.applyCorroboration(
       noDataNight.id!,
-      const NightCorroboration(supported: true, confidence: 1, conflict: false),
+      const NightCorroboration(
+        supported: true,
+        confidence: 1,
+        overlapMinutes: 480,
+        conflict: false,
+      ),
     );
     await repository.enableSensorCorroboration(
       source,
