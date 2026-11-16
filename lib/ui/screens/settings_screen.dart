@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -35,6 +36,8 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   String? _eveningTimeLabel;
   String? _eveningDenialReason;
   bool _exporting = false;
+  String _appVersion = '1.0.0';
+  static const _diagnosticsChannel = MethodChannel('sheket/diagnostics');
 
   @override
   void initState() {
@@ -46,6 +49,18 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     // mounts this screen immediately) can never be affected by a missing or
     // broken Health Connect.
     _checkHealthWriteState();
+    _loadAppVersion();
+  }
+
+  Future<void> _loadAppVersion() async {
+    try {
+      final version = await _diagnosticsChannel.invokeMethod<String>('appVersion');
+      if (version != null && mounted) {
+        setState(() => _appVersion = version);
+      }
+    } catch (_) {
+      // Keep the fallback version.
+    }
   }
 
   @override
@@ -288,7 +303,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
             const SizedBox(height: AppSpacing.xxl),
             Center(
               child: Text(
-                '${AppStrings.settingsAbout} 1.0.0',
+                '${AppStrings.settingsAbout} $_appVersion',
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                       color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.5),
                     ),
