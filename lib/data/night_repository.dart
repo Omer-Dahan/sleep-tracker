@@ -10,6 +10,14 @@ import '../core/sleep_algorithm.dart';
 import '../core/usage_source.dart';
 
 const _sensorCorroborationEnabledKey = 'sensor_corroboration_enabled';
+const _lastLocalDataPruneKey = 'last_local_data_prune_ms';
+
+/// How long a `sensor_events` row is kept before [NightRepository.pruneLocalData]
+/// deletes it.
+const sensorEventRetention = Duration(days: 30);
+
+/// Minimum spacing between two runs of [NightRepository.pruneLocalData].
+const _localDataPruneInterval = Duration(days: 1);
 
 String sleepDateKey(DateTime start) {
   final local = start.toLocal();
@@ -189,6 +197,32 @@ abstract class NightRepository {
   /// Overwrites the persisted sensor corroboration for the night with
   /// [nightId]. Throws [StateError] if that night no longer exists.
   Future<void> applyCorroboration(int nightId, NightCorroboration corroboration);
+
+  /// Deletes `sensor_events` rows older than [sensorEventRetention], keeping
+  /// the native Sleep API log from growing forever.
+  Future<void> deleteSensorEventsBefore(DateTime cutoff);
+
+  /// Deletes segments whose night no longer exists.
+  Future<void> deleteOrphanSegments();
+
+  /// Bounds local storage growth: deletes sensor events older than
+  /// [sensorEventRetention] and segments orphaned by a deleted night. A
+  /// no-op if it already ran within [_localDataPruneInterval]; the last run
+  /// time is stored in the same [SharedPreferences] settings as the other
+  /// settings this repository keeps (e.g. [_sensorCorroborationEnabledKey]).
+  Future<void> pruneLocalData({DateTime? now}) async {
+    final prefs = await SharedPreferences.getInstance();
+    final nowUtc = (now ?? DateTime.now()).toUtc();
+    final lastMs = prefs.getInt(_lastLocalDataPruneKey);
+    if (lastMs != null) {
+      final last = DateTime.fromMillisecondsSinceEpoch(lastMs, isUtc: true);
+      if (nowUtc.difference(last) < _localDataPruneInterval) return;
+    }
+
+    await deleteSensorEventsBefore(nowUtc.subtract(sensorEventRetention));
+    await deleteOrphanSegments();
+    await prefs.setInt(_lastLocalDataPruneKey, nowUtc.millisecondsSinceEpoch);
+  }
 
   /// Computes and persists sensor corroboration, via [corroborateNight],
   /// for every night whose start falls within the last [days] days.
@@ -495,6 +529,32 @@ class SqfliteNightRepository extends NightRepository {
   }
 
   @override
+  Future<void> deleteSensorEventsBefore(DateTime cutoff) async {
+    try {
+      await _run(
+        'deleteSensorEventsBefore',
+        (db) => db.delete(
+          'sensor_events',
+          where: 'start_ms < ?',
+          whereArgs: [cutoff.toUtc().millisecondsSinceEpoch],
+        ),
+      );
+    } on DatabaseException {
+      // The native side hasn't registered (and so never created the table)
+      // yet; nothing to prune.
+    }
+  }
+
+  @override
+  Future<void> deleteOrphanSegments() => _run(
+    'deleteOrphanSegments',
+    (db) => db.delete(
+      'segments',
+      where: 'night_id NOT IN (SELECT id FROM nights)',
+    ),
+  );
+
+  @override
   Future<Night> upsertNight({
     required DateTime start,
     required DateTime end,
@@ -643,5 +703,16 @@ class InMemoryNightRepository extends NightRepository {
       sensorConfidence: corroboration.confidence,
       sensorConflict: corroboration.conflict,
     );
+  }
+
+  @override
+  Future<void> deleteSensorEventsBefore(DateTime cutoff) async {
+    // No sensor_events storage in memory: nothing to prune.
+  }
+
+  @override
+  Future<void> deleteOrphanSegments() async {
+    final liveIds = _nights.map((n) => n.id).toSet();
+    _segmentsByNightId.removeWhere((id, _) => !liveIds.contains(id));
   }
 }

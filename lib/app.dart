@@ -178,6 +178,7 @@ class _NavShellState extends State<_NavShell> with SingleTickerProviderStateMixi
       await seedDemoData(widget.nightRepository);
     } else {
       await widget.nightRepository.syncFromUsageSource(widget.usageSource);
+      unawaited(widget.nightRepository.pruneLocalData());
       unawaited(ScanClock.record());
       unawaited(_scheduleMorningSummary());
     }

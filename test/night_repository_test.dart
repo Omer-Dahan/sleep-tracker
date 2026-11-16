@@ -527,4 +527,93 @@ void main() {
     )).firstWhere((n) => n.id == noDataNight.id);
     expect(after.sensorSupported, isTrue);
   });
+
+  group('pruneLocalData', () {
+    Future<void> seedSensorEvent(DateTime start) => SheketDatabase.run(
+      'seedSensorEvent',
+      (db) async {
+        await db.execute(
+          'CREATE TABLE IF NOT EXISTS sensor_events ('
+          'id INTEGER PRIMARY KEY AUTOINCREMENT, event_type TEXT NOT NULL, '
+          'start_ms INTEGER NOT NULL, end_ms INTEGER, status INTEGER)',
+        );
+        await db.insert('sensor_events', {
+          'event_type': 'sleep_segment',
+          'start_ms': start.millisecondsSinceEpoch,
+          'end_ms': start.add(const Duration(hours: 7)).millisecondsSinceEpoch,
+          'status': 1,
+        });
+      },
+    );
+
+    Future<List<Object?>> sensorEventStarts() => SheketDatabase.run(
+      'sensorEventStarts',
+      (db) async {
+        final rows = await db.query('sensor_events', orderBy: 'start_ms ASC');
+        return rows.map((r) => r['start_ms']).toList();
+      },
+    );
+
+    setUp(() {
+      SharedPreferences.setMockInitialValues({});
+    });
+
+    test('keeps sensor events within the last 30 days', () async {
+      final now = DateTime.utc(2026, 11, 17);
+      final recent = now.subtract(const Duration(days: 10));
+      await seedSensorEvent(recent);
+
+      await SqfliteNightRepository().pruneLocalData(now: now);
+
+      expect(await sensorEventStarts(), [recent.millisecondsSinceEpoch]);
+    });
+
+    test('removes sensor events older than 30 days', () async {
+      final now = DateTime.utc(2026, 11, 17);
+      await seedSensorEvent(now.subtract(const Duration(days: 40)));
+
+      await SqfliteNightRepository().pruneLocalData(now: now);
+
+      expect(await sensorEventStarts(), isEmpty);
+    });
+
+    test('is a no-op when run twice within the same day', () async {
+      final now = DateTime.utc(2026, 11, 17);
+      final repository = SqfliteNightRepository();
+
+      await seedSensorEvent(now.subtract(const Duration(days: 40)));
+      await repository.pruneLocalData(now: now);
+      expect(await sensorEventStarts(), isEmpty);
+
+      // A row that would be pruned if the second call actually ran.
+      final old = now.subtract(const Duration(days: 40));
+      await seedSensorEvent(old);
+      await repository.pruneLocalData(now: now.add(const Duration(hours: 1)));
+
+      expect(await sensorEventStarts(), [old.millisecondsSinceEpoch]);
+    });
+
+    test('deletes segments whose night no longer exists', () async {
+      final repository = SqfliteNightRepository();
+      final night = await repository.upsertNight(
+        start: DateTime.utc(2026, 1, 2, 23),
+        end: DateTime.utc(2026, 1, 3, 7),
+        awakenings: 0,
+        segments: [
+          NightSegment(
+            startUtc: DateTime.utc(2026, 1, 2, 23),
+            endUtc: DateTime.utc(2026, 1, 3, 1),
+          ),
+        ],
+      );
+
+      final db = await SheketDatabase.open();
+      await db.delete('nights', where: 'id = ?', whereArgs: [night.id]);
+      expect(await repository.segmentsForNight(night.id!), isNotEmpty);
+
+      await repository.pruneLocalData(now: DateTime.utc(2026, 11, 17));
+
+      expect(await repository.segmentsForNight(night.id!), isEmpty);
+    });
+  });
 }
