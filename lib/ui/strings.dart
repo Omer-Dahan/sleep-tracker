@@ -40,6 +40,36 @@ class AppStrings {
   static const todaySensorSheetUsageDuration = 'משך שינה לפי שימוש במסך:';
   static const todaySensorSheetSensorMatch = 'התאמה לפי חיישן התנועה:';
 
+  static const todayTipsTitle = 'מה אפשר לנסות';
+  static const todayTipsSourcePrefix = 'מקור: ';
+  static const todayTipsInsufficient =
+      'אחרי שלושה לילות נציע כאן צעד אחד שמתאים לשינה שלך.';
+  static const todayTipFixedWakeTimeTitle = 'שעת קימה קבועה';
+  static const todayTipFixedWakeTimeBody =
+      'מבוגרים צריכים שבע שעות שינה ומעלה. קימה באותה שעה בכל יום, גם בסוף השבוע, עוזרת להגיע לזה.';
+  static const todayTipFixedWakeTimeAction =
+      'בחרו שעת קימה אחת והשאירו אותה קבועה השבוע.';
+  static const todayTipEveningAnchorTitle = 'עוגן לערב';
+  static const todayTipEveningAnchorBody =
+      'שעות השכיבה השבוע זזו ביותר משעה וחצי. שינה לא סדירה קשורה לשעון ביולוגי מאוחר יותר.';
+  static const todayTipEveningAnchorAction =
+      'קבעו שעה אחת לכיבוי האור וכוונו אליה בכל ערב.';
+  static const todayTipCaffeineCutoffTitle = 'קפה מוקדם יותר';
+  static const todayTipCaffeineCutoffBody =
+      'קפאין שנשתה גם שש שעות לפני השינה עדיין מקצר אותה.';
+  static const todayTipCaffeineCutoffAction =
+      'שתו את הקפה האחרון לפחות שש שעות לפני השינה.';
+  static const todayTipEveningLightTitle = 'פחות מסך בערב';
+  static const todayTipEveningLightBody =
+      'אור ממסך בשעות שלפני השינה מעכב את ההירדמות.';
+  static const todayTipEveningLightAction =
+      'הניחו את הטלפון מחוץ להישג יד שעה לפני השינה.';
+  static const todayTipKeepRhythmTitle = 'הקצב שלך יציב';
+  static const todayTipKeepRhythmBody =
+      'שעות קבועות ושבע שעות ומעלה הן בדיוק מה שההמלצות מבקשות.';
+  static const todayTipKeepRhythmAction =
+      'השאירו את שעת השכיבה של השבוע כמו שהיא.';
+
   static const chartsTitle = 'גרפים';
   static const chartsPlaceholder = 'אין עדיין מספיק נתונים להצגת גרפים';
   static const chartsRangeWeek = 'שבוע';

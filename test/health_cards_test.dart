@@ -1,7 +1,30 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sheket/core/health_cards.dart';
+import 'package:sheket/ui/strings.dart';
 
 void main() {
+  test('every health tip action is a single sentence with no em/en dash', () {
+    final actions = [
+      AppStrings.todayTipFixedWakeTimeAction,
+      AppStrings.todayTipEveningAnchorAction,
+      AppStrings.todayTipCaffeineCutoffAction,
+      AppStrings.todayTipEveningLightAction,
+      AppStrings.todayTipKeepRhythmAction,
+      AppStrings.todayTipsInsufficient,
+    ];
+    for (final action in actions) {
+      expect(action.contains('\n'), isFalse, reason: '"$action" must not contain a newline');
+      expect(
+        '.'.allMatches(action).length,
+        1,
+        reason: '"$action" must contain exactly one terminal period',
+      );
+      expect(action.endsWith('.'), isTrue, reason: '"$action" must end with a period');
+      expect(action.contains('—'), isFalse, reason: '"$action" must not contain an em dash');
+      expect(action.contains('–'), isFalse, reason: '"$action" must not contain an en dash');
+    }
+  });
+
   test('every HealthCardId has exactly one card', () {
     for (final id in HealthCardId.values) {
       final matches = healthCards.where((card) => card.id == id);
