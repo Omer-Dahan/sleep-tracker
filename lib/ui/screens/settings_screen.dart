@@ -358,9 +358,21 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   /// Writes all stored nights to Health Connect in the background, once the
   /// permission has just been granted. Does not touch [_healthWriteBusy]:
   /// the switch has already settled by the time this runs.
+  ///
+  /// Runs unawaited from [_setHealthWriteEnabled], so a thrown error here
+  /// would otherwise leave the status stuck on "backfilling" forever instead
+  /// of surfacing as a failure.
   Future<void> _backfillHealthWrites() async {
-    final nights = await widget.nightRepository.nightsSince(DateTime(2000));
-    final outcome = await HealthWriter().writeNights(nights);
+    final HealthWriteOutcome outcome;
+    try {
+      final nights = await widget.nightRepository.nightsSince(DateTime(2000));
+      outcome = await HealthWriter().writeNights(nights);
+    } catch (_) {
+      if (mounted) {
+        setState(() => _healthWriteStatus = _HealthWriteStatus.unexpectedError);
+      }
+      return;
+    }
     if (!mounted) return;
     setState(() {
       _healthWriteStatus =
