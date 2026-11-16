@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 class MainActivity : FlutterActivity() {
     companion object {
         private const val HEALTH_PERMISSION_REQUEST_CODE = 9001
+        private const val HEALTH_CONNECT_PROVIDER_PACKAGE = "com.google.android.apps.healthdata"
     }
 
     /** Wraps a [MethodChannel.Result] so it can only ever be replied to once. */
@@ -138,6 +139,23 @@ class MainActivity : FlutterActivity() {
                     }
                     requestPermissionsThenWrite(nights, OneShotResult(result))
                 }
+                "healthConnectStatus" -> {
+                    try {
+                        result.success(healthConnectStatus())
+                    } catch (e: Exception) {
+                        NativeErrorLog.record(this, "MainActivity", e)
+                        result.error("status_failed", e.message, null)
+                    }
+                }
+                "openHealthConnectStore" -> {
+                    try {
+                        openHealthConnectStore()
+                        result.success(null)
+                    } catch (e: Exception) {
+                        NativeErrorLog.record(this, "MainActivity", e)
+                        result.error("store_open_failed", e.message, null)
+                    }
+                }
                 else -> result.notImplemented()
             }
         }
@@ -185,8 +203,9 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun requestPermissionsThenWrite(nights: List<Pair<Long, Long>>, result: OneShotResult) {
-        if (HealthConnectClient.getSdkStatus(this) != HealthConnectClient.SDK_AVAILABLE) {
-            result.error("unavailable", "Health Connect is not available on this device", null)
+        val sdkErrorCode = sdkStatusErrorCode(HealthConnectClient.getSdkStatus(this))
+        if (sdkErrorCode != null) {
+            result.error(sdkErrorCode, "Health Connect is not available on this device", null)
             return
         }
         val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
@@ -207,7 +226,7 @@ class MainActivity : FlutterActivity() {
                             android.content.pm.PackageManager.MATCH_DEFAULT_ONLY,
                         )
                         if (resolved.isEmpty()) {
-                            result.error("unavailable", "No Health Connect permission screen on this device", null)
+                            result.error("hc_no_permission_screen", "No Health Connect permission screen on this device", null)
                             return@launch
                         }
                         pendingNights = nights
@@ -217,7 +236,7 @@ class MainActivity : FlutterActivity() {
                         pendingNights = null
                         pendingResult = null
                         NativeErrorLog.record(this@MainActivity, "MainActivity", e)
-                        result.error("unavailable", "No Health Connect permission screen on this device", null)
+                        result.error("hc_no_permission_screen", "No Health Connect permission screen on this device", null)
                     } catch (e: Exception) {
                         pendingNights = null
                         pendingResult = null
@@ -239,8 +258,9 @@ class MainActivity : FlutterActivity() {
         }
         lifecycleScope.launch(exceptionHandler) {
             try {
-                if (HealthConnectClient.getSdkStatus(this@MainActivity) != HealthConnectClient.SDK_AVAILABLE) {
-                    result.error("unavailable", "Health Connect is not available on this device", null)
+                val sdkErrorCode = sdkStatusErrorCode(HealthConnectClient.getSdkStatus(this@MainActivity))
+                if (sdkErrorCode != null) {
+                    result.error(sdkErrorCode, "Health Connect is not available on this device", null)
                     return@launch
                 }
                 val client = HealthConnectClient.getOrCreate(this@MainActivity)
@@ -261,6 +281,40 @@ class MainActivity : FlutterActivity() {
                 NativeErrorLog.record(this@MainActivity, "MainActivity", e)
                 result.error("write_failed", e.message, null)
             }
+        }
+    }
+
+    private fun sdkStatusErrorCode(status: Int): String? = when (status) {
+        HealthConnectClient.SDK_AVAILABLE -> null
+        HealthConnectClient.SDK_UNAVAILABLE_PROVIDER_UPDATE_REQUIRED -> "hc_update_required"
+        else -> "hc_missing"
+    }
+
+    private fun healthConnectStatus(): Map<String, Any> {
+        val status = HealthConnectClient.getSdkStatus(this)
+        val installed = try {
+            packageManager.getPackageInfo(HEALTH_CONNECT_PROVIDER_PACKAGE, 0)
+            true
+        } catch (e: android.content.pm.PackageManager.NameNotFoundException) {
+            false
+        }
+        return mapOf("status" to status, "providerInstalled" to installed)
+    }
+
+    private fun openHealthConnectStore() {
+        val providerPackage = HEALTH_CONNECT_PROVIDER_PACKAGE
+        val marketIntent = Intent(
+            Intent.ACTION_VIEW,
+            android.net.Uri.parse("market://details?id=$providerPackage"),
+        ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        try {
+            startActivity(marketIntent)
+        } catch (e: android.content.ActivityNotFoundException) {
+            val webIntent = Intent(
+                Intent.ACTION_VIEW,
+                android.net.Uri.parse("https://play.google.com/store/apps/details?id=$providerPackage"),
+            ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(webIntent)
         }
     }
 
