@@ -1,7 +1,9 @@
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/error_log.dart';
 import '../core/models.dart';
 import '../core/sensor_source.dart';
 import '../core/sleep_algorithm.dart';
@@ -286,23 +288,56 @@ abstract class NightRepository {
   }
 }
 
-/// sqflite-backed [NightRepository]. Opens (and lazily creates) a local
-/// `sheket.db` database with a `nights` table and a `segments` table.
-class SqfliteNightRepository extends NightRepository {
-  SqfliteNightRepository({Database? database}) : _injectedDb = database;
+/// The one handle on the local `sheket.db` file, shared by the repository and
+/// the sensor source for the whole process lifetime.
+///
+/// sqflite hands every `openDatabase` call on the same path the same
+/// [Database] object, so a feature that closes "its" handle closes everyone's.
+/// Nothing in the app may call `close()` on it; [run] reopens once if some
+/// caller did anyway.
+class SheketDatabase {
+  SheketDatabase._();
 
-  final Database? _injectedDb;
-  Database? _db;
+  /// Opens the file with the full schema. Tests swap it to count reopens.
+  @visibleForTesting
+  static Future<Database> Function() opener = _openWithSchema;
 
-  Future<Database> _open() async {
-    final injected = _injectedDb;
-    if (injected != null) return injected;
-    final existing = _db;
-    if (existing != null) return existing;
+  static Future<Database>? _handle;
 
-    final dir = await getDatabasesPath();
-    final path = p.join(dir, 'sheket.db');
-    final db = await openDatabase(
+  /// The shared handle, opened (and migrated) on first use.
+  static Future<Database> open() {
+    return _handle ??= opener().catchError((Object error) {
+      _handle = null;
+      throw error;
+    });
+  }
+
+  /// Runs [operation] on the shared handle. If it fails because the handle
+  /// was closed underneath it, drops the stale handle, logs the reopen,
+  /// reopens once and retries; any other failure (or a second one) propagates.
+  static Future<T> run<T>(
+    String label,
+    Future<T> Function(Database db) operation,
+  ) async {
+    try {
+      return await operation(await open());
+    } on DatabaseException catch (e) {
+      if (!e.isDatabaseClosedError()) rethrow;
+      ErrorLog.instance.trace('db.reopen', 'op=$label error=$e');
+      _handle = null;
+      return operation(await open());
+    }
+  }
+
+  /// Forgets the cached handle without closing it, so a test starts clean.
+  @visibleForTesting
+  static void forget() => _handle = null;
+}
+
+Future<Database> _openWithSchema() async {
+  final dir = await getDatabasesPath();
+  final path = p.join(dir, 'sheket.db');
+  return openDatabase(
       path,
       version: 3,
       onUpgrade: (db, oldVersion, newVersion) async {
@@ -370,38 +405,55 @@ class SqfliteNightRepository extends NightRepository {
         ''');
       },
     );
-    _db = db;
-    return db;
+}
+
+/// sqflite-backed [NightRepository] over the shared [SheketDatabase] handle
+/// (a local `sheket.db` with a `nights` table and a `segments` table).
+class SqfliteNightRepository extends NightRepository {
+  SqfliteNightRepository({Database? database}) : _injectedDb = database;
+
+  final Database? _injectedDb;
+
+  Future<T> _run<T>(String label, Future<T> Function(Database db) operation) {
+    final injected = _injectedDb;
+    if (injected != null) return operation(injected);
+    return SheketDatabase.run(label, operation);
   }
 
   @override
   Future<Night?> latestNight() async {
-    final db = await _open();
-    final rows = await db.query('nights', orderBy: 'start_utc DESC', limit: 1);
+    final rows = await _run(
+      'latestNight',
+      (db) => db.query('nights', orderBy: 'start_utc DESC', limit: 1),
+    );
     if (rows.isEmpty) return null;
     return Night._fromRow(rows.first);
   }
 
   @override
   Future<List<Night>> nightsSince(DateTime since) async {
-    final db = await _open();
-    final rows = await db.query(
-      'nights',
-      where: 'start_utc >= ?',
-      whereArgs: [since.toUtc().millisecondsSinceEpoch],
-      orderBy: 'start_utc ASC',
+    final rows = await _run(
+      'nightsSince',
+      (db) => db.query(
+        'nights',
+        where: 'start_utc >= ?',
+        whereArgs: [since.toUtc().millisecondsSinceEpoch],
+        orderBy: 'start_utc ASC',
+      ),
     );
     return rows.map(Night._fromRow).toList();
   }
 
   @override
   Future<List<NightSegment>> segmentsForNight(int nightId) async {
-    final db = await _open();
-    final rows = await db.query(
-      'segments',
-      where: 'night_id = ?',
-      whereArgs: [nightId],
-      orderBy: 'start_utc ASC',
+    final rows = await _run(
+      'segmentsForNight',
+      (db) => db.query(
+        'segments',
+        where: 'night_id = ?',
+        whereArgs: [nightId],
+        orderBy: 'start_utc ASC',
+      ),
     );
     return rows
         .map(
@@ -424,16 +476,18 @@ class SqfliteNightRepository extends NightRepository {
     int nightId,
     NightCorroboration corroboration,
   ) async {
-    final db = await _open();
-    final updated = await db.update(
-      'nights',
-      {
-        'sensor_supported': corroboration.supported ? 1 : 0,
-        'sensor_confidence': corroboration.confidence,
-        'sensor_conflict': corroboration.conflict ? 1 : 0,
-      },
-      where: 'id = ?',
-      whereArgs: [nightId],
+    final updated = await _run(
+      'applyCorroboration',
+      (db) => db.update(
+        'nights',
+        {
+          'sensor_supported': corroboration.supported ? 1 : 0,
+          'sensor_confidence': corroboration.confidence,
+          'sensor_conflict': corroboration.conflict ? 1 : 0,
+        },
+        where: 'id = ?',
+        whereArgs: [nightId],
+      ),
     );
     if (updated == 0) {
       throw StateError("Night $nightId no longer exists");
@@ -450,7 +504,6 @@ class SqfliteNightRepository extends NightRepository {
     bool overwriteCorrected = true,
     int? nightId,
   }) async {
-    final db = await _open();
     final key = sleepDateKey(start);
 
     final night = Night(
@@ -461,7 +514,7 @@ class SqfliteNightRepository extends NightRepository {
       createdAt: DateTime.now().toUtc(),
     );
 
-    return db.transaction<Night>((txn) async {
+    return _run('upsertNight', (db) => db.transaction<Night>((txn) async {
       final existing = await txn.query(
         'nights',
         where: nightId == null ? 'sleep_date = ?' : 'id = ?',
@@ -499,7 +552,7 @@ class SqfliteNightRepository extends NightRepository {
       }
 
       return night.copyWith(id: id);
-    });
+    }));
   }
 }
 

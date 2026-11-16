@@ -1,5 +1,4 @@
 import 'package:flutter/services.dart';
-import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 import '../data/night_repository.dart';
@@ -180,23 +179,24 @@ class PlatformSensorSource implements SensorSource {
 
   @override
   Future<List<SensorEvent>> eventsSince(DateTime since) async {
-    final dir = await getDatabasesPath();
-    final path = p.join(dir, 'sheket.db');
-    final db = await openDatabase(path);
+    // The shared handle the repository uses. Never close it here: sqflite
+    // returns the same object for the same path, so closing it would break
+    // every later night write.
     try {
-      final rows = await db.query(
-        'sensor_events',
-        where: 'start_ms >= ?',
-        whereArgs: [since.toUtc().millisecondsSinceEpoch],
-        orderBy: 'start_ms ASC',
+      final rows = await SheketDatabase.run(
+        'sensor.eventsSince',
+        (db) => db.query(
+          'sensor_events',
+          where: 'start_ms >= ?',
+          whereArgs: [since.toUtc().millisecondsSinceEpoch],
+          orderBy: 'start_ms ASC',
+        ),
       );
       return rows.map(SensorEvent.fromRow).whereType<SensorEvent>().toList();
     } on DatabaseException {
       // The native side hasn't registered (and so never created the table)
       // yet.
       return const [];
-    } finally {
-      await db.close();
     }
   }
 }
