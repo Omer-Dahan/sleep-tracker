@@ -3,8 +3,11 @@ import 'package:sqflite/sqflite.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/models.dart';
+import '../core/sensor_source.dart';
 import '../core/sleep_algorithm.dart';
 import '../core/usage_source.dart';
+
+const _sensorCorroborationEnabledKey = 'sensor_corroboration_enabled';
 
 String sleepDateKey(DateTime start) {
   final local = start.toLocal();
@@ -25,6 +28,9 @@ class Night {
     required this.awakenings,
     this.corrected = false,
     required this.createdAt,
+    this.sensorSupported,
+    this.sensorConfidence,
+    this.sensorConflict,
   });
 
   final int? id;
@@ -34,15 +40,36 @@ class Night {
   final bool corrected;
   final DateTime createdAt;
 
+  /// Whether sensor data corroborates this night, or null if it hasn't been
+  /// checked against sensor data yet. Set by [NightRepository.applyCorroboration].
+  final bool? sensorSupported;
+
+  /// Fraction (0.0 to 1.0) of this night covered by sensor sleep segments,
+  /// or null if it hasn't been checked against sensor data yet.
+  final double? sensorConfidence;
+
+  /// Whether sensor data conflicts with this night, or null if it hasn't
+  /// been checked against sensor data yet.
+  final bool? sensorConflict;
+
   Duration get duration => endUtc.difference(startUtc);
 
-  Night copyWith({int? id, bool? corrected}) => Night(
+  Night copyWith({
+    int? id,
+    bool? corrected,
+    bool? sensorSupported,
+    double? sensorConfidence,
+    bool? sensorConflict,
+  }) => Night(
     id: id ?? this.id,
     startUtc: startUtc,
     endUtc: endUtc,
     awakenings: awakenings,
     corrected: corrected ?? this.corrected,
     createdAt: createdAt,
+    sensorSupported: sensorSupported ?? this.sensorSupported,
+    sensorConfidence: sensorConfidence ?? this.sensorConfidence,
+    sensorConflict: sensorConflict ?? this.sensorConflict,
   );
 
   Map<String, Object?> _toRow() => {
@@ -69,6 +96,13 @@ class Night {
       row['created_at']! as int,
       isUtc: true,
     ),
+    sensorSupported: row['sensor_supported'] == null
+        ? null
+        : (row['sensor_supported'] as int) != 0,
+    sensorConfidence: row['sensor_confidence'] as double?,
+    sensorConflict: row['sensor_conflict'] == null
+        ? null
+        : (row['sensor_conflict'] as int) != 0,
   );
 }
 
@@ -150,6 +184,43 @@ abstract class NightRepository {
   /// The screen-off [NightSegment]s recorded for the night with [nightId].
   Future<List<NightSegment>> segmentsForNight(int nightId);
 
+  /// Overwrites the persisted sensor corroboration for the night with
+  /// [nightId]. Throws [StateError] if that night no longer exists.
+  Future<void> applyCorroboration(int nightId, NightCorroboration corroboration);
+
+  /// Computes and persists sensor corroboration, via [corroborateNight],
+  /// for every night whose start falls within the last [days] days.
+  Future<void> backfillSensorCorroboration(
+    SensorSource source, {
+    int days = 7,
+    DateTime? now,
+  }) async {
+    final since = (now ?? DateTime.now()).toUtc().subtract(Duration(days: days));
+    final nights = await nightsSince(since);
+    if (nights.isEmpty) return;
+
+    final events = await source.eventsSince(since);
+    for (final night in nights) {
+      final id = night.id;
+      if (id == null) continue;
+      await applyCorroboration(id, corroborateNight(night, events));
+    }
+  }
+
+  /// Turns sensor corroboration on. The first time this is called for a
+  /// given install, backfills the last [days] days of nights from [source]
+  /// before leaving the feature enabled for future syncs.
+  Future<void> enableSensorCorroboration(
+    SensorSource source, {
+    int days = 7,
+    DateTime? now,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getBool(_sensorCorroborationEnabledKey) ?? false) return;
+    await backfillSensorCorroboration(source, days: days, now: now);
+    await prefs.setBool(_sensorCorroborationEnabledKey, true);
+  }
+
   /// Reads [lookbackDays] of usage events day by day, runs [findSleepWindow]
   /// on each day, and upserts whatever nights are found.
   Future<void> syncFromUsageSource(
@@ -220,34 +291,45 @@ class SqfliteNightRepository extends NightRepository {
     final path = p.join(dir, 'sheket.db');
     final db = await openDatabase(
       path,
-      version: 2,
+      version: 3,
       onUpgrade: (db, oldVersion, newVersion) async {
-        await db.execute("ALTER TABLE nights ADD COLUMN sleep_date TEXT");
-        final rows = await db.query(
-          "nights",
-          orderBy: "corrected DESC, id DESC",
-        );
-        final seen = <String>{};
-        for (final row in rows) {
-          final key = sleepDateKey(
-            DateTime.fromMillisecondsSinceEpoch(row["start_utc"]! as int),
+        if (oldVersion < 2) {
+          await db.execute("ALTER TABLE nights ADD COLUMN sleep_date TEXT");
+          final rows = await db.query(
+            "nights",
+            orderBy: "corrected DESC, id DESC",
           );
-          final id = row["id"]! as int;
-          if (seen.add(key)) {
-            await db.update(
-              "nights",
-              {"sleep_date": key},
-              where: "id = ?",
-              whereArgs: [id],
+          final seen = <String>{};
+          for (final row in rows) {
+            final key = sleepDateKey(
+              DateTime.fromMillisecondsSinceEpoch(row["start_utc"]! as int),
             );
-          } else {
-            await db.delete("segments", where: "night_id = ?", whereArgs: [id]);
-            await db.delete("nights", where: "id = ?", whereArgs: [id]);
+            final id = row["id"]! as int;
+            if (seen.add(key)) {
+              await db.update(
+                "nights",
+                {"sleep_date": key},
+                where: "id = ?",
+                whereArgs: [id],
+              );
+            } else {
+              await db.delete(
+                "segments",
+                where: "night_id = ?",
+                whereArgs: [id],
+              );
+              await db.delete("nights", where: "id = ?", whereArgs: [id]);
+            }
           }
+          await db.execute(
+            "CREATE UNIQUE INDEX nights_sleep_date ON nights(sleep_date)",
+          );
         }
-        await db.execute(
-          "CREATE UNIQUE INDEX nights_sleep_date ON nights(sleep_date)",
-        );
+        if (oldVersion < 3) {
+          await db.execute("ALTER TABLE nights ADD COLUMN sensor_supported INTEGER");
+          await db.execute("ALTER TABLE nights ADD COLUMN sensor_confidence REAL");
+          await db.execute("ALTER TABLE nights ADD COLUMN sensor_conflict INTEGER");
+        }
       },
       onCreate: (db, version) async {
         await db.execute('''
@@ -258,7 +340,10 @@ class SqfliteNightRepository extends NightRepository {
             end_utc INTEGER NOT NULL,
             awakenings INTEGER NOT NULL,
             corrected INTEGER NOT NULL,
-            created_at INTEGER NOT NULL
+            created_at INTEGER NOT NULL,
+            sensor_supported INTEGER,
+            sensor_confidence REAL,
+            sensor_conflict INTEGER
           )
         ''');
         await db.execute('''
@@ -319,6 +404,27 @@ class SqfliteNightRepository extends NightRepository {
           ),
         )
         .toList();
+  }
+
+  @override
+  Future<void> applyCorroboration(
+    int nightId,
+    NightCorroboration corroboration,
+  ) async {
+    final db = await _open();
+    final updated = await db.update(
+      'nights',
+      {
+        'sensor_supported': corroboration.supported ? 1 : 0,
+        'sensor_confidence': corroboration.confidence,
+        'sensor_conflict': corroboration.conflict ? 1 : 0,
+      },
+      where: 'id = ?',
+      whereArgs: [nightId],
+    );
+    if (updated == 0) {
+      throw StateError("Night $nightId no longer exists");
+    }
   }
 
   @override
@@ -434,13 +540,17 @@ class InMemoryNightRepository extends NightRepository {
       return _nights[index];
     }
 
+    final existing = index >= 0 ? _nights[index] : null;
     final night = Night(
-      id: index >= 0 ? _nights[index].id : _nextId++,
+      id: existing?.id ?? _nextId++,
       startUtc: start.toUtc(),
       endUtc: end.toUtc(),
       awakenings: awakenings,
       corrected: corrected,
       createdAt: DateTime.now().toUtc(),
+      sensorSupported: existing?.sensorSupported,
+      sensorConfidence: existing?.sensorConfidence,
+      sensorConflict: existing?.sensorConflict,
     );
 
     if (index >= 0) {
@@ -451,5 +561,21 @@ class InMemoryNightRepository extends NightRepository {
     _sleepDates.putIfAbsent(night.id!, () => sleepDateKey(start));
     _segmentsByNightId[night.id!] = segments;
     return night;
+  }
+
+  @override
+  Future<void> applyCorroboration(
+    int nightId,
+    NightCorroboration corroboration,
+  ) async {
+    final index = _nights.indexWhere((n) => n.id == nightId);
+    if (index < 0) {
+      throw StateError("Night $nightId no longer exists");
+    }
+    _nights[index] = _nights[index].copyWith(
+      sensorSupported: corroboration.supported,
+      sensorConfidence: corroboration.confidence,
+      sensorConflict: corroboration.conflict,
+    );
   }
 }

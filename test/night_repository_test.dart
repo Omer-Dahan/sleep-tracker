@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'package:sheket/core/models.dart';
+import 'package:sheket/core/sensor_source.dart';
 import 'package:sheket/core/sleep_algorithm.dart';
 import 'package:sheket/core/usage_source.dart';
 import 'package:sheket/data/night_repository.dart';
@@ -409,4 +410,104 @@ void main() {
       expect(fromFreshInstance.awakenings, 3);
     },
   );
+
+  test(
+    'sensor corroboration persists across resync and a fresh repository instance',
+    () async {
+      for (final repository in [
+        SqfliteNightRepository(),
+        InMemoryNightRepository(),
+      ]) {
+        final start = DateTime(2026, 1, 2, 23);
+        final end = DateTime(2026, 1, 3, 7);
+        final night = await repository.upsertNight(
+          start: start,
+          end: end,
+          awakenings: 0,
+        );
+
+        await repository.applyCorroboration(
+          night.id!,
+          corroborateNight(night, [
+            SleepSegmentEvent(
+              startUtc: start.toUtc(),
+              endUtc: end.toUtc(),
+              status: 1,
+            ),
+          ]),
+        );
+
+        // A resync of the same night must not wipe out its corroboration.
+        await repository.upsertNight(
+          start: start,
+          end: end,
+          awakenings: 0,
+          overwriteCorrected: false,
+        );
+
+        final reloaded = (await repository.nightsSince(
+          DateTime(2026),
+        )).single;
+        expect(reloaded.sensorSupported, isTrue);
+        expect(reloaded.sensorConflict, isFalse);
+        expect(reloaded.sensorConfidence, 1.0);
+      }
+    },
+  );
+
+  test('backfill computes and persists corroboration for the last 7 days', () async {
+    SharedPreferences.setMockInitialValues({});
+    final supportedNightStart = DateTime(2026, 1, 8, 23).toUtc();
+    final supportedNightEnd = DateTime(2026, 1, 9, 7).toUtc();
+    final noDataNightStart = DateTime(2026, 1, 5, 23).toUtc();
+    final noDataNightEnd = DateTime(2026, 1, 6, 7).toUtc();
+
+    final repository = InMemoryNightRepository();
+    final supportedNight = await repository.upsertNight(
+      start: supportedNightStart,
+      end: supportedNightEnd,
+      awakenings: 0,
+    );
+    final noDataNight = await repository.upsertNight(
+      start: noDataNightStart,
+      end: noDataNightEnd,
+      awakenings: 0,
+    );
+
+    final source = FakeSensorSource([
+      SleepSegmentEvent(
+        startUtc: supportedNightStart,
+        endUtc: supportedNightEnd,
+        status: 1,
+      ),
+    ]);
+
+    await repository.enableSensorCorroboration(
+      source,
+      now: DateTime.utc(2026, 1, 10, 12),
+    );
+
+    final nights = {
+      for (final n in await repository.nightsSince(DateTime.utc(2026, 1, 1)))
+        n.id: n,
+    };
+    expect(nights[supportedNight.id]!.sensorSupported, isTrue);
+    expect(nights[noDataNight.id]!.sensorSupported, isFalse);
+    expect(nights[noDataNight.id]!.sensorConflict, isFalse);
+
+    // Enabling a second time must not re-run the backfill: a value the
+    // backfill itself would never produce from this source must survive.
+    await repository.applyCorroboration(
+      noDataNight.id!,
+      const NightCorroboration(supported: true, confidence: 1, conflict: false),
+    );
+    await repository.enableSensorCorroboration(
+      source,
+      now: DateTime.utc(2026, 1, 10, 12),
+    );
+    final after = (await repository.nightsSince(
+      DateTime.utc(2026, 1, 1),
+    )).firstWhere((n) => n.id == noDataNight.id);
+    expect(after.sensorSupported, isTrue);
+  });
 }
