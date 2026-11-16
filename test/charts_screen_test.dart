@@ -58,4 +58,49 @@ void main() {
 
     expect(find.text(AppStrings.chartsPlaceholder), findsOneWidget);
   });
+
+  testWidgets('chart painters do not request a repaint for identical data', (tester) async {
+    Future<InMemoryNightRepository> buildRepository() async {
+      final repository = InMemoryNightRepository();
+      final today = DateTime.now();
+      for (final daysAgo in [1, 3, 5]) {
+        final day = DateTime(today.year, today.month, today.day).subtract(Duration(days: daysAgo));
+        await repository.upsertNight(
+          start: day.subtract(const Duration(hours: 2)),
+          end: day.add(const Duration(hours: 7)),
+          awakenings: 1,
+        );
+      }
+      return repository;
+    }
+
+    List<CustomPainter> chartPainters() {
+      return tester
+          .widgetList<CustomPaint>(find.byType(CustomPaint))
+          .map((widget) => widget.painter)
+          .whereType<CustomPainter>()
+          .where((painter) =>
+              painter.runtimeType.toString() == '_BarChartPainter' ||
+              painter.runtimeType.toString() == '_ScatterChartPainter')
+          .toList();
+    }
+
+    await tester.pumpWidget(_wrap(ChartsScreen(repository: await buildRepository())));
+    await tester.pumpAndSettle();
+    final oldPainters = chartPainters();
+
+    await tester.pumpWidget(_wrap(ChartsScreen(repository: await buildRepository())));
+    await tester.pumpAndSettle();
+    final newPainters = chartPainters();
+
+    expect(oldPainters.length, 2);
+    expect(newPainters.length, oldPainters.length);
+    for (var i = 0; i < oldPainters.length; i++) {
+      expect(
+        newPainters[i].shouldRepaint(oldPainters[i]),
+        isFalse,
+        reason: '${newPainters[i].runtimeType} should not repaint for identical data',
+      );
+    }
+  });
 }

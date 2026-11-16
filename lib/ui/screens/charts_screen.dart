@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../app.dart';
@@ -332,20 +333,22 @@ class _DurationBarChartState extends State<_DurationBarChart> with SingleTickerP
               final progress = reduced
                   ? List.filled(hoursByDay.length, 1.0)
                   : List.generate(hoursByDay.length, _progressFor);
-              return CustomPaint(
-                size: Size(constraints.maxWidth, constraints.maxHeight),
-                painter: _BarChartPainter(
-                  values: hoursByDay,
-                  maxValue: maxHours,
-                  barColor: barColor,
-                  gridColor: gridColor,
-                  progress: progress,
-                  labelStyle:
-                      Theme.of(context).textTheme.bodySmall?.copyWith(color: colorScheme.onSurface.withValues(alpha: 0.6)) ??
-                          const TextStyle(),
-                  labelFor: widget.range == _Range.week
-                      ? (i) => _DurationBarChart._weekdayLabels[dates[i].weekday % 7]
-                      : (i) => dates[i].day % 5 == 0 ? '${dates[i].day}' : '',
+              return RepaintBoundary(
+                child: CustomPaint(
+                  size: Size(constraints.maxWidth, constraints.maxHeight),
+                  painter: _BarChartPainter(
+                    values: hoursByDay,
+                    maxValue: maxHours,
+                    barColor: barColor,
+                    gridColor: gridColor,
+                    progress: progress,
+                    labelStyle:
+                        Theme.of(context).textTheme.bodySmall?.copyWith(color: colorScheme.onSurface.withValues(alpha: 0.6)) ??
+                            const TextStyle(),
+                    labelFor: widget.range == _Range.week
+                        ? (i) => _DurationBarChart._weekdayLabels[dates[i].weekday % 7]
+                        : (i) => dates[i].day % 5 == 0 ? '${dates[i].day}' : '',
+                  ),
                 ),
               );
             },
@@ -453,10 +456,11 @@ class _BarChartPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _BarChartPainter oldDelegate) {
-    return oldDelegate.values != values ||
-        oldDelegate.maxValue != maxValue ||
+    return oldDelegate.maxValue != maxValue ||
         oldDelegate.barColor != barColor ||
-        oldDelegate.progress != progress;
+        oldDelegate.gridColor != gridColor ||
+        !listEquals(oldDelegate.values, values) ||
+        !listEquals(oldDelegate.progress, progress);
   }
 }
 
@@ -564,16 +568,18 @@ class _BedtimeDurationChartState extends State<_BedtimeDurationChart> with Singl
                 builder: (context, _) {
                   final dotProgress = reduced ? List.filled(points.length, 1.0) : List.generate(points.length, _dotProgress);
                   final lineProgress = reduced ? 1.0 : _lineProgress();
-                  return CustomPaint(
-                    size: Size(constraints.maxWidth, constraints.maxHeight),
-                    painter: _ScatterChartPainter(
-                      points: points,
-                      averageX: averageX,
-                      dotColor: dotColor,
-                      gridColor: gridColor,
-                      labelStyle: labelStyle,
-                      dotProgress: dotProgress,
-                      lineProgress: lineProgress,
+                  return RepaintBoundary(
+                    child: CustomPaint(
+                      size: Size(constraints.maxWidth, constraints.maxHeight),
+                      painter: _ScatterChartPainter(
+                        points: points,
+                        averageX: averageX,
+                        dotColor: dotColor,
+                        gridColor: gridColor,
+                        labelStyle: labelStyle,
+                        dotProgress: dotProgress,
+                        lineProgress: lineProgress,
+                      ),
                     ),
                   );
                 },
@@ -593,6 +599,12 @@ class _ScatterPoint {
 
   final double x;
   final double y;
+
+  @override
+  bool operator ==(Object other) => other is _ScatterPoint && other.x == x && other.y == y;
+
+  @override
+  int get hashCode => Object.hash(x, y);
 }
 
 class _ScatterChartPainter extends CustomPainter {
@@ -725,10 +737,11 @@ class _ScatterChartPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _ScatterChartPainter oldDelegate) {
-    return oldDelegate.points != points ||
-        oldDelegate.averageX != averageX ||
+    return oldDelegate.averageX != averageX ||
         oldDelegate.dotColor != dotColor ||
-        oldDelegate.dotProgress != dotProgress ||
-        oldDelegate.lineProgress != lineProgress;
+        oldDelegate.gridColor != gridColor ||
+        oldDelegate.lineProgress != lineProgress ||
+        !listEquals(oldDelegate.points, points) ||
+        !listEquals(oldDelegate.dotProgress, dotProgress);
   }
 }
