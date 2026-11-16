@@ -119,7 +119,9 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
 
   /// Turning the toggle on requests the ACTIVITY_RECOGNITION permission and,
   /// only if it's granted, registers for Sleep API updates and backfills
-  /// recent nights. Turning it off only clears the local flag.
+  /// recent nights. Turning it off clears the local flag and unregisters
+  /// the Sleep API updates, so the registration doesn't keep costing
+  /// battery once the feature is off.
   ///
   /// Every await below is bounded, by one of two watchdogs:
   /// [SettingsScreen.permissionWatchdogTimeout] while the permission round
@@ -194,6 +196,10 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       } else {
         log.trace('sensor.repo', 'disable start');
         await widget.nightRepository.disableSensorCorroboration().timeout(sensorRepositoryCallTimeout);
+        // Best effort and swallows its own errors (see
+        // [SensorSource.unregister]), so it can't turn this disable into a
+        // failure the user sees.
+        await widget.sensorSource.unregister();
         log.trace('sensor.repo', 'disable done');
         enabled = false;
         status = SensorCorroborationStatus.none;

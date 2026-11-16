@@ -24,6 +24,11 @@ class NightCaptureWorker(appContext: Context, params: WorkerParameters) :
             val endMs = System.currentTimeMillis()
             val startMs = prefs.getLong(KEY_LAST_CAPTURE_MS, endMs - defaultLookback)
             if (startMs >= endMs) return Result.success()
+            // An unused phone generates no usage events: skip the rest of
+            // the run (and the Health Connect/prefs work below) entirely
+            // instead of paying for a query, sort, and window scan that can
+            // only come back empty.
+            if (!UsageEventsReader.hasAnyEvents(applicationContext, startMs, endMs)) return Result.success()
 
             val events = UsageEventsReader.query(applicationContext, startMs, endMs)
             val window = findSleepWindow(events)

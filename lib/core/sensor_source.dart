@@ -104,6 +104,12 @@ abstract class SensorSource {
   /// updates.
   Future<SensorRegistrationOutcome> register();
 
+  /// Stops the Sleep API updates [register] started. Called when sensor
+  /// corroboration is turned off, so the registration (and the broadcasts
+  /// and battery cost behind it) doesn't keep running after the feature is
+  /// disabled.
+  Future<void> unregister();
+
   /// All [SensorEvent]s recorded at or after [since].
   Future<List<SensorEvent>> eventsSince(DateTime since);
 }
@@ -178,6 +184,20 @@ class PlatformSensorSource implements SensorSource {
   }
 
   @override
+  Future<void> unregister() async {
+    final log = ErrorLog.instance;
+    log.trace('sensor.native.start', 'method=unregister');
+    try {
+      await _channel.invokeMethod<void>('unregister');
+      log.trace('sensor.native.reply', 'code=ok');
+    } catch (e) {
+      // Best effort: turning the feature off must succeed locally even if
+      // the native side couldn't drop the registration.
+      log.trace('sensor.native.reply', 'code=exception error=$e');
+    }
+  }
+
+  @override
   Future<List<SensorEvent>> eventsSince(DateTime since) async {
     // The shared handle the repository uses. Never close it here: sqflite
     // returns the same object for the same path, so closing it would break
@@ -226,6 +246,9 @@ class FakeSensorSource implements SensorSource {
     }
     return registerOutcome;
   }
+
+  @override
+  Future<void> unregister() async {}
 
   @override
   Future<List<SensorEvent>> eventsSince(DateTime since) async {

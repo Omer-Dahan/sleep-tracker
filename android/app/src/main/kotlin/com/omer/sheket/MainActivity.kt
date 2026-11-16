@@ -259,6 +259,16 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 "register" -> requestSensorPermissionThenRegister(OneShotResult(result))
+                "unregister" -> {
+                    // Turning the feature off must stop the Sleep API
+                    // registration, not just the local flag, or the broadcast
+                    // receiver (and the battery cost behind it) keeps running
+                    // forever. Best effort and fire-and-forget: a failure
+                    // here must not block the user from turning the feature
+                    // off, so it's logged rather than replied as an error.
+                    unregisterSleepSensorUpdates()
+                    result.success(null)
+                }
                 else -> result.notImplemented()
             }
         }
@@ -484,6 +494,23 @@ class MainActivity : FlutterActivity() {
         } catch (e: Exception) {
             NativeErrorLog.record(this, "MainActivity", e)
             result.error("request_failed", e.message, null)
+        }
+    }
+
+    private fun unregisterSleepSensorUpdates() {
+        try {
+            val intent = Intent(this, SleepSensorReceiver::class.java)
+            val pendingIntent = PendingIntent.getBroadcast(
+                this,
+                0,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+            )
+            ActivityRecognition.getClient(this)
+                .removeSleepSegmentUpdates(pendingIntent)
+                .addOnFailureListener { e -> NativeErrorLog.record(this, "MainActivity", e) }
+        } catch (e: Exception) {
+            NativeErrorLog.record(this, "MainActivity", e)
         }
     }
 }
