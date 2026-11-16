@@ -5,6 +5,8 @@ import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
@@ -18,11 +20,16 @@ import com.google.android.gms.common.ConnectionResult
 import com.google.android.gms.common.GoogleApiAvailability
 import com.google.android.gms.location.ActivityRecognition
 import com.google.android.gms.location.SleepSegmentRequest
+import com.google.android.gms.tasks.Tasks
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.time.Instant
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.launch
 
@@ -32,6 +39,7 @@ class MainActivity : FlutterActivity() {
         private const val HEALTH_CONNECT_PROVIDER_PACKAGE = "com.google.android.apps.healthdata"
         private const val ACTIVITY_RECOGNITION_PERMISSION_REQUEST_CODE = 9002
         private const val ACTIVITY_RECOGNITION_PERMISSION = "android.permission.ACTIVITY_RECOGNITION"
+        private const val SLEEP_REGISTER_TIMEOUT_SECONDS = 4L
     }
 
     /** Wraps a [MethodChannel.Result] so it can only ever be replied to once. */
@@ -63,10 +71,19 @@ class MainActivity : FlutterActivity() {
     private var pendingNights: List<Pair<Long, Long>>? = null
     private var pendingResult: OneShotResult? = null
     private var pendingSensorResult: OneShotResult? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         SleepCaptureScheduler.schedule(this)
+    }
+
+    override fun onDestroy() {
+        // A permission dialog still open when the activity goes away will never
+        // deliver onRequestPermissionsResult to this instance.
+        pendingSensorResult?.error("cancelled", "Activity recognition permission request was interrupted", null)
+        pendingSensorResult = null
+        super.onDestroy()
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -398,6 +415,9 @@ class MainActivity : FlutterActivity() {
             registerSleepSensorUpdates(result)
             return
         }
+        // A previous request whose dialog never came back gets a reply now
+        // instead of being dropped.
+        pendingSensorResult?.error("cancelled", "Superseded by a newer activity recognition request", null)
         pendingSensorResult = result
         try {
             ActivityCompat.requestPermissions(
@@ -421,13 +441,35 @@ class MainActivity : FlutterActivity() {
                 intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
             )
-            ActivityRecognition.getClient(this)
+            val task = ActivityRecognition.getClient(this)
                 .requestSleepSegmentUpdates(pendingIntent, SleepSegmentRequest.getDefaultSleepSegmentRequest())
-                .addOnSuccessListener { result.success(true) }
-                .addOnFailureListener { e ->
+            // Tasks.await blocks, so it can't run on the main thread; the reply
+            // is posted back to it. A Play services task that stays pending
+            // turns into a typed "unavailable" after the timeout.
+            thread(name = "sleep-sensor-register") {
+                val failure: Pair<String, String?>? = try {
+                    Tasks.await(task, SLEEP_REGISTER_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                    null
+                } catch (e: TimeoutException) {
+                    "unavailable" to "Timed out waiting for Google Play services"
+                } catch (e: ExecutionException) {
+                    NativeErrorLog.record(this, "MainActivity", e.cause ?: e)
+                    "request_failed" to (e.cause?.message ?: e.message)
+                } catch (e: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    "request_failed" to "Interrupted while registering for sleep updates"
+                } catch (e: Exception) {
                     NativeErrorLog.record(this, "MainActivity", e)
-                    result.error("request_failed", e.message, null)
+                    "request_failed" to e.message
                 }
+                mainHandler.post {
+                    if (failure == null) {
+                        result.success(true)
+                    } else {
+                        result.error(failure.first, failure.second, null)
+                    }
+                }
+            }
         } catch (e: NoClassDefFoundError) {
             NativeErrorLog.record(this, "MainActivity", RuntimeException(e))
             result.error("unavailable", "Activity recognition API is not available on this device", null)

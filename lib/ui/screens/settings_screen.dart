@@ -33,6 +33,14 @@ enum _HealthWriteStatus {
 /// toggle.
 enum _SensorCorroborationStatus { none, unavailable, permissionDenied, requestFailed }
 
+/// Max time to wait on a single repository write (including the seven-day
+/// backfill) while toggling sensor corroboration.
+const sensorRepositoryCallTimeout = Duration(seconds: 5);
+
+/// Hard cap on one sensor corroboration toggle attempt, end to end. After
+/// this the row always leaves its busy state, whichever inner call is stuck.
+const sensorWatchdogTimeout = Duration(seconds: 6);
+
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
     super.key,
@@ -64,6 +72,11 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   bool _sensorCorroborationBusy = false;
   _SensorCorroborationStatus _sensorCorroborationStatus = _SensorCorroborationStatus.none;
   String? _sensorCorroborationFailureReason;
+
+  /// Bumped on every toggle attempt and when the watchdog gives up on one,
+  /// so a stuck attempt that finishes late can't overwrite newer state.
+  int _sensorCorroborationAttempt = 0;
+  Timer? _sensorCorroborationWatchdog;
   String _appVersion = '1.0.0';
   Map<Object?, Object?>? _healthDiagnostics;
   static const _diagnosticsChannel = MethodChannel('sheket/diagnostics');
@@ -89,54 +102,76 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
 
   /// Turning the toggle on requests the ACTIVITY_RECOGNITION permission and,
   /// only if it's granted, registers for Sleep API updates and backfills
-  /// recent nights. Turning it off is immediate and local.
+  /// recent nights. Turning it off only clears the local flag.
+  ///
+  /// Every await below is bounded, and [sensorWatchdogTimeout] caps the whole
+  /// attempt: whichever inner call hangs, the row leaves its busy state with
+  /// a status once the watchdog fires, and the stuck call's late result is
+  /// ignored.
   Future<void> _setSensorCorroborationEnabled(bool value) async {
     if (_sensorCorroborationBusy) return;
-    if (!value) {
-      await widget.nightRepository.disableSensorCorroboration();
-      if (mounted) {
-        setState(() {
-          _sensorCorroborationEnabled = false;
-          _sensorCorroborationStatus = _SensorCorroborationStatus.none;
-        });
-      }
-      return;
-    }
-
+    final attempt = ++_sensorCorroborationAttempt;
+    final previous = _sensorCorroborationEnabled;
+    _sensorCorroborationWatchdog?.cancel();
+    final watchdog = _sensorCorroborationWatchdog = Timer(sensorWatchdogTimeout, () {
+      if (!mounted || attempt != _sensorCorroborationAttempt) return;
+      _sensorCorroborationAttempt++;
+      setState(() {
+        _sensorCorroborationEnabled = previous;
+        _sensorCorroborationBusy = false;
+        _sensorCorroborationStatus = _SensorCorroborationStatus.requestFailed;
+        _sensorCorroborationFailureReason = 'timed out';
+      });
+    });
     setState(() {
       _sensorCorroborationBusy = true;
       _sensorCorroborationStatus = _SensorCorroborationStatus.none;
     });
-    final SensorRegistrationOutcome outcome;
+
+    bool enabled;
+    _SensorCorroborationStatus status;
+    String? reason;
     try {
-      outcome = await widget.sensorSource.registerBounded();
-    } catch (e) {
-      if (mounted) {
-        setState(() {
-          _sensorCorroborationEnabled = false;
-          _sensorCorroborationBusy = false;
-          _sensorCorroborationStatus = _SensorCorroborationStatus.requestFailed;
-          _sensorCorroborationFailureReason = e.toString();
-        });
+      if (value) {
+        final outcome = await widget.sensorSource.registerBounded();
+        final granted = outcome.code == SensorRegistrationCode.success;
+        if (granted) {
+          await widget.nightRepository
+              .enableSensorCorroboration(widget.sensorSource)
+              .timeout(sensorRepositoryCallTimeout);
+        }
+        enabled = granted;
+        reason = outcome.message;
+        status = switch (outcome.code) {
+          SensorRegistrationCode.success => _SensorCorroborationStatus.none,
+          SensorRegistrationCode.permissionDenied ||
+          SensorRegistrationCode.cancelled => _SensorCorroborationStatus.permissionDenied,
+          SensorRegistrationCode.unavailable => _SensorCorroborationStatus.unavailable,
+          SensorRegistrationCode.requestFailed => _SensorCorroborationStatus.requestFailed,
+        };
+      } else {
+        await widget.nightRepository.disableSensorCorroboration().timeout(sensorRepositoryCallTimeout);
+        enabled = false;
+        status = _SensorCorroborationStatus.none;
       }
-      return;
+    } on TimeoutException {
+      enabled = previous;
+      status = _SensorCorroborationStatus.requestFailed;
+      reason = 'timed out';
+    } catch (e) {
+      enabled = previous;
+      status = _SensorCorroborationStatus.requestFailed;
+      reason = e.toString();
+    } finally {
+      watchdog.cancel();
     }
-    final granted = outcome.code == SensorRegistrationCode.success;
-    if (granted) {
-      await widget.nightRepository.enableSensorCorroboration(widget.sensorSource);
-    }
-    if (!mounted) return;
+
+    if (!mounted || attempt != _sensorCorroborationAttempt) return;
     setState(() {
-      _sensorCorroborationEnabled = granted;
+      _sensorCorroborationEnabled = enabled;
       _sensorCorroborationBusy = false;
-      _sensorCorroborationFailureReason = outcome.message;
-      _sensorCorroborationStatus = switch (outcome.code) {
-        SensorRegistrationCode.success => _SensorCorroborationStatus.none,
-        SensorRegistrationCode.permissionDenied ||
-        SensorRegistrationCode.cancelled => _SensorCorroborationStatus.permissionDenied,
-        SensorRegistrationCode.unavailable => _SensorCorroborationStatus.unavailable,
-        SensorRegistrationCode.requestFailed => _SensorCorroborationStatus.requestFailed,
-      };
+      _sensorCorroborationStatus = status;
+      _sensorCorroborationFailureReason = reason;
     });
   }
 
@@ -169,6 +204,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _sensorCorroborationWatchdog?.cancel();
     super.dispose();
   }
 
