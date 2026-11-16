@@ -19,19 +19,24 @@ class NightCaptureWorker(appContext: Context, params: WorkerParameters) :
     CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
-        val prefs = applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val endMs = System.currentTimeMillis()
-        val startMs = prefs.getLong(KEY_LAST_CAPTURE_MS, endMs - defaultLookback)
-        if (startMs >= endMs) return Result.success()
+        return try {
+            val prefs = applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val endMs = System.currentTimeMillis()
+            val startMs = prefs.getLong(KEY_LAST_CAPTURE_MS, endMs - defaultLookback)
+            if (startMs >= endMs) return Result.success()
 
-        val events = UsageEventsReader.query(applicationContext, startMs, endMs)
-        val window = findSleepWindow(events)
-        if (window != null) {
-            writeNightToHealthConnect(window)
+            val events = UsageEventsReader.query(applicationContext, startMs, endMs)
+            val window = findSleepWindow(events)
+            if (window != null) {
+                writeNightToHealthConnect(window)
+            }
+
+            prefs.edit().putLong(KEY_LAST_CAPTURE_MS, endMs).apply()
+            Result.success()
+        } catch (e: Exception) {
+            NativeErrorLog.record(applicationContext, "NightCaptureWorker", e)
+            Result.failure()
         }
-
-        prefs.edit().putLong(KEY_LAST_CAPTURE_MS, endMs).apply()
-        return Result.success()
     }
 
     private suspend fun writeNightToHealthConnect(window: SleepWindow) {
@@ -42,13 +47,15 @@ class NightCaptureWorker(appContext: Context, params: WorkerParameters) :
         val granted = client.permissionController.getGrantedPermissions()
         if (!granted.containsAll(writePermission)) return
 
+        val startInstant = Instant.ofEpochMilli(window.startMs)
+        val endInstant = Instant.ofEpochMilli(window.endMs)
         client.insertRecords(
             listOf(
                 SleepSessionRecord(
-                    startTime = Instant.ofEpochMilli(window.startMs),
-                    startZoneOffset = null,
-                    endTime = Instant.ofEpochMilli(window.endMs),
-                    endZoneOffset = null,
+                    startTime = startInstant,
+                    startZoneOffset = zoneOffsetFor(startInstant),
+                    endTime = endInstant,
+                    endZoneOffset = zoneOffsetFor(endInstant),
                     metadata = Metadata.manualEntry(),
                 )
             )

@@ -2,6 +2,7 @@ package com.omer.sheket
 
 import android.app.AppOpsManager
 import android.content.Intent
+import android.os.Build
 import android.os.Process
 import android.provider.Settings
 import androidx.health.connect.client.HealthConnectClient
@@ -13,6 +14,7 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.time.Instant
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.launch
 
 class MainActivity : FlutterActivity() {
@@ -22,6 +24,7 @@ class MainActivity : FlutterActivity() {
 
     private val channelName = "sheket/usage"
     private val healthChannelName = "sheket/health"
+    private val diagnosticsChannelName = "sheket/diagnostics"
     private val writeSleepPermission =
         setOf(androidx.health.connect.client.permission.HealthPermission.getWritePermission(SleepSessionRecord::class))
 
@@ -66,7 +69,12 @@ class MainActivity : FlutterActivity() {
                     if (startMs == null || endMs == null) {
                         result.error("bad_args", "startMs and endMs are required", null)
                     } else {
-                        result.success(queryScreenEvents(startMs, endMs))
+                        try {
+                            result.success(queryScreenEvents(startMs, endMs))
+                        } catch (e: Exception) {
+                            NativeErrorLog.record(this, "MainActivity", e)
+                            result.error("query_failed", e.message, null)
+                        }
                     }
                 }
                 else -> result.notImplemented()
@@ -91,6 +99,47 @@ class MainActivity : FlutterActivity() {
                 else -> result.notImplemented()
             }
         }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, diagnosticsChannelName).setMethodCallHandler { call, result ->
+            when (call.method) {
+                "readNativeError" -> {
+                    try {
+                        result.success(NativeCrashHandler.readLastError(this))
+                    } catch (e: Exception) {
+                        NativeErrorLog.record(this, "MainActivity", e)
+                        result.error("read_failed", e.message, null)
+                    }
+                }
+                "clearNativeError" -> {
+                    try {
+                        NativeCrashHandler.clearLastError(this)
+                        result.success(null)
+                    } catch (e: Exception) {
+                        NativeErrorLog.record(this, "MainActivity", e)
+                        result.error("clear_failed", e.message, null)
+                    }
+                }
+                "appVersion" -> {
+                    try {
+                        result.success(appVersion())
+                    } catch (e: Exception) {
+                        NativeErrorLog.record(this, "MainActivity", e)
+                        result.error("version_failed", e.message, null)
+                    }
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun appVersion(): String {
+        val packageInfo = packageManager.getPackageInfo(packageName, 0)
+        val versionCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            packageInfo.longVersionCode
+        } else {
+            @Suppress("DEPRECATION")
+            packageInfo.versionCode.toLong()
+        }
+        return "${packageInfo.versionName}+$versionCode"
     }
 
     private fun requestPermissionsThenWrite(nights: List<Pair<Long, Long>>, result: MethodChannel.Result) {
@@ -98,38 +147,58 @@ class MainActivity : FlutterActivity() {
             result.error("unavailable", "Health Connect is not available on this device", null)
             return
         }
+        val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+            NativeErrorLog.record(this, "MainActivity", throwable)
+            result.error("permission_check_failed", throwable.message, null)
+        }
         val client = HealthConnectClient.getOrCreate(this)
-        lifecycleScope.launch {
-            val granted = client.permissionController.getGrantedPermissions()
-            if (granted.containsAll(writeSleepPermission)) {
-                writeNights(nights, result)
-            } else {
-                pendingNights = nights
-                pendingResult = result
-                startActivityForResult(
-                    permissionContract.createIntent(this@MainActivity, writeSleepPermission),
-                    HEALTH_PERMISSION_REQUEST_CODE,
-                )
+        lifecycleScope.launch(exceptionHandler) {
+            try {
+                val granted = client.permissionController.getGrantedPermissions()
+                if (granted.containsAll(writeSleepPermission)) {
+                    writeNights(nights, result)
+                } else {
+                    pendingNights = nights
+                    pendingResult = result
+                    startActivityForResult(
+                        permissionContract.createIntent(this@MainActivity, writeSleepPermission),
+                        HEALTH_PERMISSION_REQUEST_CODE,
+                    )
+                }
+            } catch (e: Exception) {
+                NativeErrorLog.record(this@MainActivity, "MainActivity", e)
+                result.error("permission_check_failed", e.message, null)
             }
         }
     }
 
     private fun writeNights(nights: List<Pair<Long, Long>>, result: MethodChannel.Result) {
-        val client = HealthConnectClient.getOrCreate(this)
-        lifecycleScope.launch {
+        val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+            NativeErrorLog.record(this, "MainActivity", throwable)
+            result.error("write_failed", throwable.message, null)
+        }
+        lifecycleScope.launch(exceptionHandler) {
             try {
+                if (HealthConnectClient.getSdkStatus(this@MainActivity) != HealthConnectClient.SDK_AVAILABLE) {
+                    result.error("unavailable", "Health Connect is not available on this device", null)
+                    return@launch
+                }
+                val client = HealthConnectClient.getOrCreate(this@MainActivity)
                 val records = nights.map { (startMs, endMs) ->
+                    val startInstant = Instant.ofEpochMilli(startMs)
+                    val endInstant = Instant.ofEpochMilli(endMs)
                     SleepSessionRecord(
-                        startTime = Instant.ofEpochMilli(startMs),
-                        startZoneOffset = null,
-                        endTime = Instant.ofEpochMilli(endMs),
-                        endZoneOffset = null,
+                        startTime = startInstant,
+                        startZoneOffset = zoneOffsetFor(startInstant),
+                        endTime = endInstant,
+                        endZoneOffset = zoneOffsetFor(endInstant),
                         metadata = Metadata.manualEntry(),
                     )
                 }
                 client.insertRecords(records)
                 result.success(records.size)
             } catch (e: Exception) {
+                NativeErrorLog.record(this@MainActivity, "MainActivity", e)
                 result.error("write_failed", e.message, null)
             }
         }
