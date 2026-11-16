@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/error_log.dart';
 import '../../core/health_writer.dart';
 import '../../core/reminder_planner.dart';
 import '../../core/sensor_source.dart';
@@ -68,6 +69,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   String? _eveningTimeLabel;
   String? _eveningDenialReason;
   bool _exporting = false;
+  bool _exportingLog = false;
   bool _sensorCorroborationEnabled = false;
   bool _sensorCorroborationBusy = false;
   _SensorCorroborationStatus _sensorCorroborationStatus = _SensorCorroborationStatus.none;
@@ -109,6 +111,8 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   /// a status once the watchdog fires, and the stuck call's late result is
   /// ignored.
   Future<void> _setSensorCorroborationEnabled(bool value) async {
+    final log = ErrorLog.instance;
+    log.trace('sensor.tap', 'value=$value busy=$_sensorCorroborationBusy');
     if (_sensorCorroborationBusy) return;
     final attempt = ++_sensorCorroborationAttempt;
     final previous = _sensorCorroborationEnabled;
@@ -116,6 +120,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     final watchdog = _sensorCorroborationWatchdog = Timer(sensorWatchdogTimeout, () {
       if (!mounted || attempt != _sensorCorroborationAttempt) return;
       _sensorCorroborationAttempt++;
+      log.trace('sensor.final', 'attempt=$attempt watchdog enabled=$previous status=requestFailed reason=timed out');
       setState(() {
         _sensorCorroborationEnabled = previous;
         _sensorCorroborationBusy = false;
@@ -135,10 +140,13 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       if (value) {
         final outcome = await widget.sensorSource.registerBounded();
         final granted = outcome.code == SensorRegistrationCode.success;
+        log.trace('sensor.permission', 'granted=$granted code=${outcome.code.name} message=${outcome.message}');
         if (granted) {
+          log.trace('sensor.repo', 'enable start');
           await widget.nightRepository
               .enableSensorCorroboration(widget.sensorSource)
               .timeout(sensorRepositoryCallTimeout);
+          log.trace('sensor.repo', 'enable done');
         }
         enabled = granted;
         reason = outcome.message;
@@ -150,7 +158,9 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
           SensorRegistrationCode.requestFailed => _SensorCorroborationStatus.requestFailed,
         };
       } else {
+        log.trace('sensor.repo', 'disable start');
         await widget.nightRepository.disableSensorCorroboration().timeout(sensorRepositoryCallTimeout);
+        log.trace('sensor.repo', 'disable done');
         enabled = false;
         status = _SensorCorroborationStatus.none;
       }
@@ -166,7 +176,11 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       watchdog.cancel();
     }
 
-    if (!mounted || attempt != _sensorCorroborationAttempt) return;
+    if (!mounted || attempt != _sensorCorroborationAttempt) {
+      log.trace('sensor.final', 'attempt=$attempt stale, result dropped');
+      return;
+    }
+    log.trace('sensor.final', 'attempt=$attempt enabled=$enabled status=${status.name} reason=$reason');
     setState(() {
       _sensorCorroborationEnabled = enabled;
       _sensorCorroborationBusy = false;
@@ -415,6 +429,26 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     }
   }
 
+  /// Shares the local trace and the native error reports in one tap. Nothing
+  /// leaves the device unless the owner picks a target in the share sheet.
+  Future<void> _exportLog() async {
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _exportingLog = true);
+    try {
+      final files = await ErrorLog.instance.exportFiles();
+      await Share.shareXFiles(
+        [for (final file in files) XFile(file.path)],
+        text: AppStrings.settingsExportLogShareText,
+      );
+    } catch (_) {
+      if (mounted) {
+        messenger.showSnackBar(const SnackBar(content: Text(AppStrings.settingsExportLogFailed)));
+      }
+    } finally {
+      if (mounted) setState(() => _exportingLog = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -541,6 +575,17 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                           'sdkInt=${_healthDiagnostics!['sdkInt']}',
                   actionLabel: AppStrings.settingsDiagnosticsCheck,
                   onAction: () => _loadHealthDiagnostics(),
+                ),
+                _SettingsRow(
+                  label: AppStrings.settingsExportLog,
+                  onTap: _exportingLog ? null : _exportLog,
+                  trailing: _exportingLog
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.ios_share),
                 ),
               ],
             ),

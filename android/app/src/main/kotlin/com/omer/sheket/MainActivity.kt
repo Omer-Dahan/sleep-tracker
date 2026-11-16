@@ -220,6 +220,14 @@ class MainActivity : FlutterActivity() {
                         result.error("read_failed", e.message, null)
                     }
                 }
+                "readErrorLog" -> {
+                    try {
+                        result.success(NativeErrorLog.read(this))
+                    } catch (e: Exception) {
+                        NativeErrorLog.record(this, "MainActivity", e)
+                        result.error("read_failed", e.message, null)
+                    }
+                }
                 "clearNativeError" -> {
                     try {
                         NativeCrashHandler.clearLastError(this)

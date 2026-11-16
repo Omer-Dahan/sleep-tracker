@@ -131,6 +131,9 @@ class AppStrings {
   static const settingsDiagnosticsSection = 'אבחון';
   static const settingsDiagnosticsHealthConnect = 'מצב גולמי של Health Connect';
   static const settingsDiagnosticsCheck = 'בדיקה';
+  static const settingsExportLog = 'ייצוא לוג';
+  static const settingsExportLogShareText = 'לוג אבחון מהאפליקציה שקט';
+  static const settingsExportLogFailed = 'ייצוא הלוג נכשל, נסו שוב';
 
   static const permissionTitle = 'גישה לנתוני שימוש';
   static const permissionBody =

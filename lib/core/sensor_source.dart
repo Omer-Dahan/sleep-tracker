@@ -3,6 +3,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 import '../data/night_repository.dart';
+import 'error_log.dart';
 
 /// A raw event recorded from Android's Activity Recognition Sleep API,
 /// mirroring a row of the native `sensor_events` table ([SensorEventsDatabase]
@@ -153,10 +154,14 @@ class PlatformSensorSource implements SensorSource {
 
   @override
   Future<SensorRegistrationOutcome> register() async {
+    final log = ErrorLog.instance;
+    log.trace('sensor.native.start', 'method=register');
     try {
       await _channel.invokeMethod<bool>('register');
+      log.trace('sensor.native.reply', 'code=ok');
       return SensorRegistrationOutcome.success;
     } on PlatformException catch (e) {
+      log.trace('sensor.native.reply', 'code=${e.code} message=${e.message}');
       switch (e.code) {
         case 'permission_denied':
           return SensorRegistrationOutcome.permissionDenied;
@@ -168,6 +173,7 @@ class PlatformSensorSource implements SensorSource {
           return SensorRegistrationOutcome(SensorRegistrationCode.requestFailed, e.message ?? e.code);
       }
     } catch (e) {
+      log.trace('sensor.native.reply', 'code=exception error=$e');
       return SensorRegistrationOutcome(SensorRegistrationCode.requestFailed, e.toString());
     }
   }

@@ -23,4 +23,10 @@ object NativeErrorLog {
             // Logging must never itself throw.
         }
     }
+
+    /** The recorded entries, oldest first, or null if there are none. */
+    fun read(context: Context): String? =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_ENTRIES, null)
+            ?.takeIf { it.isNotBlank() }
 }
