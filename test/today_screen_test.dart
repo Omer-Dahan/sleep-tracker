@@ -60,6 +60,64 @@ void main() {
     expect(find.text(AppStrings.todayDragHint), findsOneWidget);
   });
 
+  testWidgets('shows the keep-rhythm health card for calm seeded data', (tester) async {
+    final repository = await _seededRepository();
+    await tester.pumpWidget(_wrap(TodayScreen(repository: repository, usageSource: FakeUsageSource())));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(find.text(AppStrings.todayTipsTitle), 300);
+    expect(find.text(AppStrings.todayTipsTitle), findsOneWidget);
+    expect(find.text(AppStrings.todayTipKeepRhythmAction), findsOneWidget);
+  });
+
+  testWidgets('shows the fixed-wake-time health card with its citation for a short night', (tester) async {
+    final repository = InMemoryNightRepository();
+    final today = DateTime.now();
+    for (var i = 6; i >= 0; i--) {
+      final day = DateTime(today.year, today.month, today.day).subtract(Duration(days: i));
+      await repository.upsertNight(
+        start: day.subtract(const Duration(hours: 2, minutes: 20)),
+        end: day.add(i == 0 ? const Duration(hours: 3, minutes: 40) : const Duration(hours: 6, minutes: 52)),
+        awakenings: 1,
+      );
+    }
+    await tester.pumpWidget(_wrap(TodayScreen(repository: repository, usageSource: FakeUsageSource())));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(find.text(AppStrings.todayTipsTitle), 300);
+    expect(find.text(AppStrings.todayTipFixedWakeTimeAction), findsOneWidget);
+    expect(find.textContaining('Watson et al.'), findsOneWidget);
+  });
+
+  testWidgets('shows the insufficient-history hint with a single night', (tester) async {
+    final repository = InMemoryNightRepository();
+    final today = DateTime.now();
+    await repository.upsertNight(
+      start: today.subtract(const Duration(hours: 2, minutes: 20)),
+      end: today.add(const Duration(hours: 6, minutes: 52)),
+      awakenings: 1,
+    );
+    await tester.pumpWidget(_wrap(TodayScreen(repository: repository, usageSource: FakeUsageSource())));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(find.text(AppStrings.todayTipsTitle), 300);
+    expect(find.text(AppStrings.todayTipsInsufficient), findsOneWidget);
+  });
+
+  testWidgets('does not overflow when text scaling is doubled', (tester) async {
+    final repository = await _seededRepository();
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(textScaler: TextScaler.linear(2.0)),
+        child: _wrap(TodayScreen(repository: repository, usageSource: FakeUsageSource())),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(find.text(AppStrings.todayTipsTitle), 300);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('renders seeded data in dark theme', (tester) async {
     final repository = await _seededRepository();
     await tester.pumpWidget(_wrap(TodayScreen(repository: repository, usageSource: FakeUsageSource()), theme: AppTheme.dark()));

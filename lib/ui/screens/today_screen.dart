@@ -11,6 +11,7 @@ import '../../data/night_repository.dart';
 import '../strings.dart';
 import '../theme/motion.dart';
 import '../theme/tokens.dart';
+import '../widgets/health_cards_section.dart';
 import '../widgets/press_scale.dart';
 
 class TodayScreen extends StatefulWidget {
@@ -327,6 +328,11 @@ class _TodayContent extends StatelessWidget {
             reminderEnabled: reminderEnabled,
             reminderTimeLabel: reminderTimeLabel,
             onOpenSettings: onOpenSettings,
+          ),
+          const SizedBox(height: AppSpacing.xxl),
+          _FadeSlideIn(
+            delay: const Duration(milliseconds: 120),
+            child: HealthCardsSection(night: night, week: week),
           ),
         ],
       ),
