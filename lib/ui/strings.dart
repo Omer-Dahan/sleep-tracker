@@ -108,6 +108,7 @@ class AppStrings {
   static const settingsSensorExplanation =
       'חיישן התנועה של הטלפון עוזר לאמת את שעות השינה שזוהו משימוש במסך. '
       'כל העיבוד מתבצע על המכשיר בלבד ואינו נשלח לשום שרת.';
+  static const settingsSensorEnabled = 'האימות פעיל. הנתונים נשמרים במכשיר.';
   static const settingsSensorDenied =
       'הרשאת חיישני התנועה לא ניתנה, ולכן האימות כבוי.';
   static const settingsSensorUnavailable =
