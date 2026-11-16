@@ -132,6 +132,27 @@ void main() {
     expect(find.text(AppStrings.settingsHealthWriteFailed), findsOneWidget);
   });
 
+  testWidgets('an unexpected exception keeps the toggle off and shows a generic Hebrew explanation',
+      (tester) async {
+    // A raw (non-MethodCall) reply the codec can't parse, so invokeMethod
+    // throws a FormatException instead of the PlatformException HealthWriter
+    // already knows how to map.
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMessageHandler(
+      _healthChannel.name,
+      (ByteData? message) async => ByteData(0),
+    );
+
+    final repository = await _repositoryWithOneNight();
+    await tester.pumpWidget(_wrap(SettingsScreen(usageSource: FakeUsageSource(), nightRepository: repository)));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(Switch).first);
+    await tester.pumpAndSettle();
+
+    expect((tester.widget(find.byType(Switch).first) as Switch).value, isFalse);
+    expect(find.text(AppStrings.settingsHealthWriteUnexpectedError), findsOneWidget);
+  });
+
   testWidgets('tapping the toggle a second time while busy is ignored', (tester) async {
     final gate = Completer<void>();
     final calls = <MethodCall>[];

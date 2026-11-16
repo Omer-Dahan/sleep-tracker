@@ -17,7 +17,7 @@ import '../theme/tokens.dart';
 import '../widgets/press_scale.dart';
 
 /// What, if anything, to tell the user under the Health Connect toggle.
-enum _HealthWriteStatus { none, backfilling, permissionDenied, unavailable, writeFailed }
+enum _HealthWriteStatus { none, backfilling, permissionDenied, unavailable, writeFailed, unexpectedError }
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key, required this.usageSource, required this.nightRepository});
@@ -132,7 +132,19 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       _healthWriteBusy = true;
       _healthWriteStatus = _HealthWriteStatus.none;
     });
-    final outcome = await HealthWriter().requestPermission();
+    final HealthWriteOutcome outcome;
+    try {
+      outcome = await HealthWriter().requestPermission();
+    } catch (_) {
+      if (mounted) {
+        setState(() {
+          _healthWriteEnabled = false;
+          _healthWriteBusy = false;
+          _healthWriteStatus = _HealthWriteStatus.unexpectedError;
+        });
+      }
+      return;
+    }
     if (!mounted) return;
 
     if (outcome == HealthWriteOutcome.success) {
@@ -179,6 +191,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
         _HealthWriteStatus.permissionDenied => AppStrings.settingsHealthWriteDenied,
         _HealthWriteStatus.unavailable => AppStrings.settingsHealthWriteUnavailable,
         _HealthWriteStatus.writeFailed => AppStrings.settingsHealthWriteFailed,
+        _HealthWriteStatus.unexpectedError => AppStrings.settingsHealthWriteUnexpectedError,
       };
 
   Future<void> _initReminderPlanner() async {

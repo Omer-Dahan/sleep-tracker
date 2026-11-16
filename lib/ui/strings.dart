@@ -52,6 +52,8 @@ class AppStrings {
       'Health Connect אינו זמין במכשיר הזה, כך שנתוני השינה לא נשמרים שם.';
   static const settingsHealthWriteFailed =
       'שמירת נתוני השינה ב-Health Connect נכשלה. ננסה שוב בפעם הבאה.';
+  static const settingsHealthWriteUnexpectedError =
+      'אירעה שגיאה לא צפויה בחיבור ל-Health Connect, כך שנתוני השינה לא נשמרים שם.';
   static const settingsRemindersSection = 'תזכורות';
   static const settingsEveningReminder = 'תזכורת לפני השינה';
   static const settingsMorningReminder = 'סיכום בוקר';
