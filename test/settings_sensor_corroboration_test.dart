@@ -36,8 +36,8 @@ class _GatedThrowingSensorSource extends FakeSensorSource {
   }
 }
 
-/// Simulates a hung native channel: [register] never completes, so only
-/// [BoundedSensorSource.registerBounded]'s timeout can resolve it.
+/// Simulates a hung permission round trip: [register] never completes, so
+/// only the permission watchdog can resolve it.
 class _NeverCompletingSensorSource extends FakeSensorSource {
   @override
   Future<SensorRegistrationOutcome> register() => Completer<SensorRegistrationOutcome>().future;
@@ -55,8 +55,9 @@ class _HangingSensorSource extends FakeSensorSource {
   Future<List<SensorEvent>> eventsSince(DateTime since) => Completer<List<SensorEvent>>().future;
 }
 
-/// Registration succeeds after [delay], so the repository write starts late
-/// enough that only the watchdog can end the attempt in time.
+/// Registration succeeds only after [delay], to exercise how long a
+/// permission round trip is allowed to run before the permission watchdog
+/// gives up on it.
 class _SlowSensorSource extends FakeSensorSource {
   _SlowSensorSource(this.delay);
 
@@ -103,7 +104,7 @@ void main() {
     );
   });
 
-  testWidgets('a successful registration turns the toggle on with no status message', (tester) async {
+  testWidgets('a successful registration turns the toggle on and shows the enabled line', (tester) async {
     final sensorSource = FakeSensorSource();
     await tester.pumpWidget(_wrap(SettingsScreen(
       usageSource: FakeUsageSource(),
@@ -116,7 +117,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect((tester.widget(find.byType(Switch).at(3)) as Switch).value, isTrue);
-    expect(find.text(AppStrings.settingsSensorExplanation), findsOneWidget);
+    expect(find.text(AppStrings.settingsSensorEnabled), findsOneWidget);
+    expect(find.text(AppStrings.settingsSensorExplanation), findsNothing);
   });
 
   testWidgets('a denied permission keeps the toggle off and shows the Hebrew explanation', (tester) async {
@@ -192,13 +194,15 @@ void main() {
   });
 
   testWidgets(
-      'a native call that never completes lands on unavailable once the bound times out',
+      'a registerBounded that never completes leaves the row not busy within the long cap, shortened for the test',
       (tester) async {
+    const shortPermissionCap = Duration(seconds: 1);
     final sensorSource = _NeverCompletingSensorSource();
     await tester.pumpWidget(_wrap(SettingsScreen(
       usageSource: FakeUsageSource(),
       nightRepository: InMemoryNightRepository(),
       sensorSource: sensorSource,
+      permissionWatchdogTimeout: shortPermissionCap,
     )));
     await tester.pumpAndSettle();
 
@@ -206,20 +210,23 @@ void main() {
     await tester.pump();
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
-    await tester.pump(sensorSourceCallTimeout);
+    await tester.pump(shortPermissionCap);
     await tester.pumpAndSettle();
 
     expect(find.byType(CircularProgressIndicator), findsNothing);
     expect((tester.widget(find.byType(Switch).at(3)) as Switch).value, isFalse);
-    expect(find.text(AppStrings.settingsSensorUnavailable), findsOneWidget);
+    expect(find.text(AppStrings.settingsSensorRequestFailed('timed out')), findsOneWidget);
   });
 
-  testWidgets('when every inner call hangs the row still ends in a terminal state within the watchdog',
+  testWidgets(
+      'when every inner call hangs the row still ends in a terminal state within the long cap, shortened for the test',
       (tester) async {
+    const shortPermissionCap = Duration(seconds: 1);
     await tester.pumpWidget(_wrap(SettingsScreen(
       usageSource: FakeUsageSource(),
       nightRepository: _HangingNightRepository(),
       sensorSource: _HangingSensorSource(),
+      permissionWatchdogTimeout: shortPermissionCap,
     )));
     await tester.pumpAndSettle();
 
@@ -227,7 +234,7 @@ void main() {
     await tester.pump();
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
-    await tester.pump(sensorWatchdogTimeout);
+    await tester.pump(shortPermissionCap);
     await tester.pumpAndSettle();
 
     expect(find.byType(CircularProgressIndicator), findsNothing);
@@ -255,30 +262,52 @@ void main() {
     expect(find.text(AppStrings.settingsSensorRequestFailed('timed out')), findsOneWidget);
   });
 
-  testWidgets('the watchdog clears the busy row at six seconds even before the inner timeouts fire',
+  testWidgets(
+      'a permission round trip that outlasts the short cap but not the long one still leaves the switch on',
       (tester) async {
     await tester.pumpWidget(_wrap(SettingsScreen(
       usageSource: FakeUsageSource(),
-      nightRepository: _HangingNightRepository(),
-      sensorSource: _SlowSensorSource(const Duration(seconds: 4)),
+      nightRepository: InMemoryNightRepository(),
+      sensorSource: _SlowSensorSource(sensorWatchdogTimeout + const Duration(seconds: 1)),
     )));
     await tester.pumpAndSettle();
 
     await tester.tap(find.byType(Switch).at(3));
     await tester.pump();
-    await tester.pump(sensorWatchdogTimeout - const Duration(milliseconds: 1));
-    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    await tester.pump(sensorWatchdogTimeout + const Duration(seconds: 2));
+    await tester.pumpAndSettle();
 
-    await tester.pump(const Duration(milliseconds: 1));
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(_switchValue(tester), isTrue);
+    expect(find.text(AppStrings.settingsSensorEnabled), findsOneWidget);
+  });
+
+  testWidgets('a registration that completes after the watchdog already gave up does not change the subtitle',
+      (tester) async {
+    const shortPermissionCap = Duration(seconds: 1);
+    await tester.pumpWidget(_wrap(SettingsScreen(
+      usageSource: FakeUsageSource(),
+      nightRepository: InMemoryNightRepository(),
+      sensorSource: _SlowSensorSource(shortPermissionCap + const Duration(seconds: 4)),
+      permissionWatchdogTimeout: shortPermissionCap,
+    )));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(Switch).at(3));
+    await tester.pump();
+    await tester.pump(shortPermissionCap);
+    await tester.pumpAndSettle();
+
     expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(_switchValue(tester), isFalse);
     expect(find.text(AppStrings.settingsSensorRequestFailed('timed out')), findsOneWidget);
 
-    // The repository bound fires later; the stale attempt must not touch the row.
-    await tester.pump(sensorRepositoryCallTimeout);
+    // The late register() result must not overwrite the status already shown.
+    await tester.pump(const Duration(seconds: 4));
     await tester.pumpAndSettle();
     expect(find.byType(CircularProgressIndicator), findsNothing);
     expect(_switchValue(tester), isFalse);
+    expect(find.text(AppStrings.settingsSensorRequestFailed('timed out')), findsOneWidget);
   });
 
   testWidgets('a hanging disable write leaves the toggle on with a failure instead of spinning',
@@ -307,10 +336,16 @@ void main() {
   });
 
   group('SensorCorroborationRow', () {
-    Widget row({required SensorCorroborationStatus status, bool busy = false, String? reason}) => _wrap(
+    Widget row({
+      required SensorCorroborationStatus status,
+      bool busy = false,
+      String? reason,
+      bool enabled = false,
+    }) =>
+        _wrap(
           Scaffold(
             body: SensorCorroborationRow(
-              enabled: false,
+              enabled: enabled,
               busy: busy,
               status: status,
               failureReason: reason,
@@ -325,7 +360,7 @@ void main() {
       testWidgets('status ${status.name} shows a visible line and no spinner once idle', (tester) async {
         await tester.pumpWidget(row(status: status, reason: dbReason));
 
-        final line = SensorCorroborationRow.subtitleFor(status, dbReason);
+        final line = SensorCorroborationRow.subtitleFor(status, dbReason, false);
         expect(line.trim(), isNotEmpty);
         expect(find.text(line), findsOneWidget);
         expect(find.byType(CircularProgressIndicator), findsNothing);
@@ -353,6 +388,16 @@ void main() {
       await tester.pumpWidget(row(status: SensorCorroborationStatus.requestFailed, reason: dbReason));
       expect(find.byType(CircularProgressIndicator), findsNothing);
       expect(find.text(AppStrings.settingsSensorRequestFailed(dbReason)), findsOneWidget);
+    });
+
+    testWidgets('once enabled, the row states the sensor is active and data stays on device', (tester) async {
+      await tester.pumpWidget(row(status: SensorCorroborationStatus.none, enabled: true));
+      expect(find.text(AppStrings.settingsSensorEnabled), findsOneWidget);
+      expect(find.text(AppStrings.settingsSensorExplanation), findsNothing);
+
+      await tester.pumpWidget(row(status: SensorCorroborationStatus.none, enabled: false));
+      expect(find.text(AppStrings.settingsSensorEnabled), findsNothing);
+      expect(find.text(AppStrings.settingsSensorExplanation), findsOneWidget);
     });
   });
 }

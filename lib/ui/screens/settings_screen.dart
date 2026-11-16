@@ -39,9 +39,18 @@ enum SensorCorroborationStatus { none, unavailable, permissionDenied, requestFai
 /// backfill) while toggling sensor corroboration.
 const sensorRepositoryCallTimeout = Duration(seconds: 5);
 
-/// Hard cap on one sensor corroboration toggle attempt, end to end. After
-/// this the row always leaves its busy state, whichever inner call is stuck.
+/// Cap on the sensor corroboration data calls (`enableSensorCorroboration`,
+/// `disableSensorCorroboration`), once any permission round trip has
+/// already resolved. After this the row always leaves its busy state,
+/// whichever inner call is stuck.
 const sensorWatchdogTimeout = Duration(seconds: 6);
+
+/// Cap on the permission round trip (showing the ACTIVITY_RECOGNITION
+/// dialog and waiting for [SensorSource.register]) during a sensor
+/// corroboration toggle-on. Longer than [sensorWatchdogTimeout] because a
+/// human answering a system dialog can legitimately take much longer than
+/// finishing a database write.
+const sensorPermissionWatchdogTimeout = Duration(seconds: 60);
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({
@@ -49,11 +58,16 @@ class SettingsScreen extends StatefulWidget {
     required this.usageSource,
     required this.nightRepository,
     required this.sensorSource,
+    this.permissionWatchdogTimeout = sensorPermissionWatchdogTimeout,
   });
 
   final UsageSource usageSource;
   final NightRepository nightRepository;
   final SensorSource sensorSource;
+
+  /// Override point for tests: shortens the permission-phase cap so a
+  /// hung permission round trip doesn't need a real 60-second wait.
+  final Duration permissionWatchdogTimeout;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -107,28 +121,39 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   /// only if it's granted, registers for Sleep API updates and backfills
   /// recent nights. Turning it off only clears the local flag.
   ///
-  /// Every await below is bounded, and [sensorWatchdogTimeout] caps the whole
-  /// attempt: whichever inner call hangs, the row leaves its busy state with
-  /// a status once the watchdog fires, and the stuck call's late result is
-  /// ignored.
+  /// Every await below is bounded, by one of two watchdogs:
+  /// [SettingsScreen.permissionWatchdogTimeout] while the permission round
+  /// trip (the system dialog plus [SensorSource.register]) is in flight,
+  /// and [sensorWatchdogTimeout] for the data calls afterwards. Whichever
+  /// phase's inner call hangs, the row leaves its busy state with a status
+  /// exactly once the active watchdog fires, and a stuck call's late result
+  /// is ignored.
   Future<void> _setSensorCorroborationEnabled(bool value) async {
     final log = ErrorLog.instance;
     log.trace('sensor.tap', 'value=$value busy=$_sensorCorroborationBusy');
     if (_sensorCorroborationBusy) return;
     final attempt = ++_sensorCorroborationAttempt;
     final previous = _sensorCorroborationEnabled;
-    _sensorCorroborationWatchdog?.cancel();
-    final watchdog = _sensorCorroborationWatchdog = Timer(sensorWatchdogTimeout, () {
-      if (!mounted || attempt != _sensorCorroborationAttempt) return;
-      _sensorCorroborationAttempt++;
-      log.trace('sensor.final', 'attempt=$attempt watchdog enabled=$previous status=requestFailed reason=timed out');
-      setState(() {
-        _sensorCorroborationEnabled = previous;
-        _sensorCorroborationBusy = false;
-        _sensorCorroborationStatus = SensorCorroborationStatus.requestFailed;
-        _sensorCorroborationFailureReason = 'timed out';
+
+    void arm(Duration timeout, String phase) {
+      _sensorCorroborationWatchdog?.cancel();
+      _sensorCorroborationWatchdog = Timer(timeout, () {
+        if (!mounted || attempt != _sensorCorroborationAttempt) return;
+        _sensorCorroborationAttempt++;
+        log.trace(
+          'sensor.final',
+          'attempt=$attempt phase=$phase watchdog enabled=$previous status=requestFailed reason=timed out',
+        );
+        setState(() {
+          _sensorCorroborationEnabled = previous;
+          _sensorCorroborationBusy = false;
+          _sensorCorroborationStatus = SensorCorroborationStatus.requestFailed;
+          _sensorCorroborationFailureReason = 'timed out';
+        });
       });
-    });
+    }
+
+    arm(value ? widget.permissionWatchdogTimeout : sensorWatchdogTimeout, value ? 'permission' : 'data');
     setState(() {
       _sensorCorroborationBusy = true;
       _sensorCorroborationStatus = SensorCorroborationStatus.none;
@@ -139,10 +164,17 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     String? reason;
     try {
       if (value) {
-        final outcome = await widget.sensorSource.registerBounded();
+        final outcome = await widget.sensorSource.register();
+        if (attempt != _sensorCorroborationAttempt) {
+          // The permission watchdog already gave up on this attempt; don't
+          // start a data call or overwrite the state it already set.
+          log.trace('sensor.final', 'attempt=$attempt phase=permission stale, result dropped');
+          return;
+        }
         final granted = outcome.code == SensorRegistrationCode.success;
         log.trace('sensor.permission', 'granted=$granted code=${outcome.code.name} message=${outcome.message}');
         if (granted) {
+          arm(sensorWatchdogTimeout, 'data');
           log.trace('sensor.repo', 'enable start');
           await widget.nightRepository
               .enableSensorCorroboration(widget.sensorSource)
@@ -175,7 +207,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       status = SensorCorroborationStatus.requestFailed;
       reason = e.toString();
     } finally {
-      watchdog.cancel();
+      _sensorCorroborationWatchdog?.cancel();
     }
 
     if (!mounted || attempt != _sensorCorroborationAttempt) {
@@ -655,8 +687,10 @@ class SensorCorroborationRow extends StatelessWidget {
 
   /// No default branch on purpose: a new [SensorCorroborationStatus] value
   /// fails to compile here instead of silently showing nothing.
-  static String subtitleFor(SensorCorroborationStatus status, String? failureReason) => switch (status) {
-        SensorCorroborationStatus.none => AppStrings.settingsSensorExplanation,
+  static String subtitleFor(SensorCorroborationStatus status, String? failureReason, bool enabled) =>
+      switch (status) {
+        SensorCorroborationStatus.none =>
+          enabled ? AppStrings.settingsSensorEnabled : AppStrings.settingsSensorExplanation,
         SensorCorroborationStatus.unavailable => AppStrings.settingsSensorUnavailable,
         SensorCorroborationStatus.permissionDenied => AppStrings.settingsSensorDenied,
         SensorCorroborationStatus.requestFailed => AppStrings.settingsSensorRequestFailed(
@@ -668,7 +702,7 @@ class SensorCorroborationRow extends StatelessWidget {
   Widget build(BuildContext context) {
     return _SettingsRow(
       label: AppStrings.settingsSensorToggle,
-      subtitle: subtitleFor(status, failureReason),
+      subtitle: subtitleFor(status, failureReason, enabled),
       trailing: busy
           ? const SizedBox(
               width: 20,
