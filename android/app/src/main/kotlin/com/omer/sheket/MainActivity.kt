@@ -201,12 +201,23 @@ class MainActivity : FlutterActivity() {
                     writeNights(nights, result)
                 } else {
                     try {
+                        val intent = permissionContract.createIntent(this@MainActivity, writeSleepPermission)
+                        val resolved = packageManager.queryIntentActivities(
+                            intent,
+                            android.content.pm.PackageManager.MATCH_DEFAULT_ONLY,
+                        )
+                        if (resolved.isEmpty()) {
+                            result.error("unavailable", "No Health Connect permission screen on this device", null)
+                            return@launch
+                        }
                         pendingNights = nights
                         pendingResult = result
-                        startActivityForResult(
-                            permissionContract.createIntent(this@MainActivity, writeSleepPermission),
-                            HEALTH_PERMISSION_REQUEST_CODE,
-                        )
+                        startActivityForResult(intent, HEALTH_PERMISSION_REQUEST_CODE)
+                    } catch (e: android.content.ActivityNotFoundException) {
+                        pendingNights = null
+                        pendingResult = null
+                        NativeErrorLog.record(this@MainActivity, "MainActivity", e)
+                        result.error("unavailable", "No Health Connect permission screen on this device", null)
                     } catch (e: Exception) {
                         pendingNights = null
                         pendingResult = null
