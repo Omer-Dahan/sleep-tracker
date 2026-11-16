@@ -305,4 +305,54 @@ void main() {
     expect(_switchValue(tester), isTrue);
     expect(find.text(AppStrings.settingsSensorRequestFailed('timed out')), findsOneWidget);
   });
+
+  group('SensorCorroborationRow', () {
+    Widget row({required SensorCorroborationStatus status, bool busy = false, String? reason}) => _wrap(
+          Scaffold(
+            body: SensorCorroborationRow(
+              enabled: false,
+              busy: busy,
+              status: status,
+              failureReason: reason,
+              onChanged: (_) {},
+            ),
+          ),
+        );
+
+    const dbReason = 'DatabaseException(error database_closed)';
+
+    for (final status in SensorCorroborationStatus.values) {
+      testWidgets('status ${status.name} shows a visible line and no spinner once idle', (tester) async {
+        await tester.pumpWidget(row(status: status, reason: dbReason));
+
+        final line = SensorCorroborationRow.subtitleFor(status, dbReason);
+        expect(line.trim(), isNotEmpty);
+        expect(find.text(line), findsOneWidget);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+        expect(find.byType(Switch), findsOneWidget);
+      });
+    }
+
+    testWidgets('requestFailed shows the reason text in the failure line', (tester) async {
+      await tester.pumpWidget(row(status: SensorCorroborationStatus.requestFailed, reason: dbReason));
+
+      expect(find.text(AppStrings.settingsSensorRequestFailed(dbReason)), findsOneWidget);
+    });
+
+    testWidgets('requestFailed without a reason still names a failure', (tester) async {
+      await tester.pumpWidget(row(status: SensorCorroborationStatus.requestFailed));
+
+      expect(find.text(AppStrings.settingsSensorRequestFailed('unknown error')), findsOneWidget);
+    });
+
+    testWidgets('the spinner shows only while busy', (tester) async {
+      await tester.pumpWidget(row(status: SensorCorroborationStatus.none, busy: true));
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byType(Switch), findsNothing);
+
+      await tester.pumpWidget(row(status: SensorCorroborationStatus.requestFailed, reason: dbReason));
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.text(AppStrings.settingsSensorRequestFailed(dbReason)), findsOneWidget);
+    });
+  });
 }

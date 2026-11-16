@@ -31,8 +31,9 @@ enum _HealthWriteStatus {
 }
 
 /// What, if anything, to tell the user under the sensor corroboration
-/// toggle.
-enum _SensorCorroborationStatus { none, unavailable, permissionDenied, requestFailed }
+/// toggle. Every value maps to a visible line in
+/// [SensorCorroborationRow.subtitleFor].
+enum SensorCorroborationStatus { none, unavailable, permissionDenied, requestFailed }
 
 /// Max time to wait on a single repository write (including the seven-day
 /// backfill) while toggling sensor corroboration.
@@ -72,7 +73,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   bool _exportingLog = false;
   bool _sensorCorroborationEnabled = false;
   bool _sensorCorroborationBusy = false;
-  _SensorCorroborationStatus _sensorCorroborationStatus = _SensorCorroborationStatus.none;
+  SensorCorroborationStatus _sensorCorroborationStatus = SensorCorroborationStatus.none;
   String? _sensorCorroborationFailureReason;
 
   /// Bumped on every toggle attempt and when the watchdog gives up on one,
@@ -124,17 +125,17 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       setState(() {
         _sensorCorroborationEnabled = previous;
         _sensorCorroborationBusy = false;
-        _sensorCorroborationStatus = _SensorCorroborationStatus.requestFailed;
+        _sensorCorroborationStatus = SensorCorroborationStatus.requestFailed;
         _sensorCorroborationFailureReason = 'timed out';
       });
     });
     setState(() {
       _sensorCorroborationBusy = true;
-      _sensorCorroborationStatus = _SensorCorroborationStatus.none;
+      _sensorCorroborationStatus = SensorCorroborationStatus.none;
     });
 
     bool enabled;
-    _SensorCorroborationStatus status;
+    SensorCorroborationStatus status;
     String? reason;
     try {
       if (value) {
@@ -149,28 +150,29 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
           log.trace('sensor.repo', 'enable done');
         }
         enabled = granted;
-        reason = outcome.message;
+        // A native failure without a message still needs text on the line.
+        reason = outcome.message ?? outcome.code.name;
         status = switch (outcome.code) {
-          SensorRegistrationCode.success => _SensorCorroborationStatus.none,
+          SensorRegistrationCode.success => SensorCorroborationStatus.none,
           SensorRegistrationCode.permissionDenied ||
-          SensorRegistrationCode.cancelled => _SensorCorroborationStatus.permissionDenied,
-          SensorRegistrationCode.unavailable => _SensorCorroborationStatus.unavailable,
-          SensorRegistrationCode.requestFailed => _SensorCorroborationStatus.requestFailed,
+          SensorRegistrationCode.cancelled => SensorCorroborationStatus.permissionDenied,
+          SensorRegistrationCode.unavailable => SensorCorroborationStatus.unavailable,
+          SensorRegistrationCode.requestFailed => SensorCorroborationStatus.requestFailed,
         };
       } else {
         log.trace('sensor.repo', 'disable start');
         await widget.nightRepository.disableSensorCorroboration().timeout(sensorRepositoryCallTimeout);
         log.trace('sensor.repo', 'disable done');
         enabled = false;
-        status = _SensorCorroborationStatus.none;
+        status = SensorCorroborationStatus.none;
       }
     } on TimeoutException {
       enabled = previous;
-      status = _SensorCorroborationStatus.requestFailed;
+      status = SensorCorroborationStatus.requestFailed;
       reason = 'timed out';
     } catch (e) {
       enabled = previous;
-      status = _SensorCorroborationStatus.requestFailed;
+      status = SensorCorroborationStatus.requestFailed;
       reason = e.toString();
     } finally {
       watchdog.cancel();
@@ -188,14 +190,6 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       _sensorCorroborationFailureReason = reason;
     });
   }
-
-  String get _sensorCorroborationSubtitle => switch (_sensorCorroborationStatus) {
-        _SensorCorroborationStatus.none => AppStrings.settingsSensorExplanation,
-        _SensorCorroborationStatus.unavailable => AppStrings.settingsSensorUnavailable,
-        _SensorCorroborationStatus.permissionDenied => AppStrings.settingsSensorDenied,
-        _SensorCorroborationStatus.requestFailed =>
-          AppStrings.settingsSensorRequestFailed(_sensorCorroborationFailureReason ?? ''),
-      };
 
   Future<void> _loadHealthDiagnostics() async {
     final diagnostics = await HealthWriter().rawDiagnostics();
@@ -527,19 +521,12 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
             _SettingsSection(
               title: AppStrings.settingsSensorSection,
               children: [
-                _SettingsRow(
-                  label: AppStrings.settingsSensorToggle,
-                  subtitle: _sensorCorroborationSubtitle,
-                  trailing: _sensorCorroborationBusy
-                      ? const SizedBox(
-                          width: 20,
-                          height: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : Switch(
-                          value: _sensorCorroborationEnabled,
-                          onChanged: _setSensorCorroborationEnabled,
-                        ),
+                SensorCorroborationRow(
+                  enabled: _sensorCorroborationEnabled,
+                  busy: _sensorCorroborationBusy,
+                  status: _sensorCorroborationStatus,
+                  failureReason: _sensorCorroborationFailureReason,
+                  onChanged: _setSensorCorroborationEnabled,
                 ),
               ],
             ),
@@ -643,6 +630,52 @@ class _SettingsSection extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// The sensor corroboration toggle row. Pure: what it shows is a function of
+/// its fields only, so the spinner appears exactly while [busy] is true and
+/// every [status] has a line under the label.
+class SensorCorroborationRow extends StatelessWidget {
+  const SensorCorroborationRow({
+    super.key,
+    required this.enabled,
+    required this.busy,
+    required this.status,
+    this.failureReason,
+    this.onChanged,
+  });
+
+  final bool enabled;
+  final bool busy;
+  final SensorCorroborationStatus status;
+  final String? failureReason;
+  final ValueChanged<bool>? onChanged;
+
+  /// No default branch on purpose: a new [SensorCorroborationStatus] value
+  /// fails to compile here instead of silently showing nothing.
+  static String subtitleFor(SensorCorroborationStatus status, String? failureReason) => switch (status) {
+        SensorCorroborationStatus.none => AppStrings.settingsSensorExplanation,
+        SensorCorroborationStatus.unavailable => AppStrings.settingsSensorUnavailable,
+        SensorCorroborationStatus.permissionDenied => AppStrings.settingsSensorDenied,
+        SensorCorroborationStatus.requestFailed => AppStrings.settingsSensorRequestFailed(
+            (failureReason == null || failureReason.trim().isEmpty) ? 'unknown error' : failureReason.trim(),
+          ),
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    return _SettingsRow(
+      label: AppStrings.settingsSensorToggle,
+      subtitle: subtitleFor(status, failureReason),
+      trailing: busy
+          ? const SizedBox(
+              width: 20,
+              height: 20,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : Switch(value: enabled, onChanged: onChanged),
     );
   }
 }
