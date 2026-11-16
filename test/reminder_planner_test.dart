@@ -10,7 +10,12 @@ import 'package:sheket/data/night_repository.dart';
 
 const _channel = MethodChannel('dexterous.com/flutter/local_notifications');
 
-List<MethodCall> _mockNotificationChannel({bool? notificationsGranted, bool? exactAlarmsGranted}) {
+List<MethodCall> _mockNotificationChannel({
+  bool? notificationsGranted,
+  bool? exactAlarmsGranted,
+  bool? notificationsEnabled,
+  bool? exactAlarmsEnabled,
+}) {
   final calls = <MethodCall>[];
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
     _channel,
@@ -21,6 +26,10 @@ List<MethodCall> _mockNotificationChannel({bool? notificationsGranted, bool? exa
           return notificationsGranted ?? true;
         case 'requestExactAlarmsPermission':
           return exactAlarmsGranted ?? true;
+        case 'areNotificationsEnabled':
+          return notificationsEnabled ?? true;
+        case 'canScheduleExactNotifications':
+          return exactAlarmsEnabled ?? true;
         default:
           return null;
       }
@@ -269,6 +278,34 @@ void main() {
 
       expect(calls.any((c) => c.method == 'requestNotificationsPermission'), isTrue);
       expect(calls.any((c) => c.method == 'requestExactAlarmsPermission'), isTrue);
+    });
+  });
+
+  group('restoreEvening', () {
+    test('schedules without prompting when both permissions are already granted', () async {
+      final calls = _mockNotificationChannel();
+      final planner = await makePlanner(InMemoryNightRepository());
+
+      await planner.restoreEvening();
+
+      expect(calls.any((c) => c.method == 'zonedSchedule'), isTrue);
+      expect(planner.eveningEnabled, isTrue);
+      expect(planner.eveningPermissionDenialReason, isNull);
+      expect(calls.any((c) => c.method == 'requestNotificationsPermission'), isFalse);
+      expect(calls.any((c) => c.method == 'requestExactAlarmsPermission'), isFalse);
+    });
+
+    test('disables and records the denial reason without prompting when a permission is missing', () async {
+      final calls = _mockNotificationChannel(exactAlarmsEnabled: false);
+      final planner = await makePlanner(InMemoryNightRepository());
+
+      await planner.restoreEvening();
+
+      expect(planner.eveningEnabled, isFalse);
+      expect(planner.eveningPermissionDenialReason, isNotNull);
+      expect(calls.any((c) => c.method == 'zonedSchedule'), isFalse);
+      expect(calls.any((c) => c.method == 'requestNotificationsPermission'), isFalse);
+      expect(calls.any((c) => c.method == 'requestExactAlarmsPermission'), isFalse);
     });
   });
 }

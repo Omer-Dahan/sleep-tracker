@@ -116,6 +116,34 @@ class ReminderPlanner {
     }
   }
 
+  /// Whether the notification and exact-alarm permissions the evening
+  /// reminder needs are already granted, without prompting the user.
+  /// No-ops (returning true) on platforms without an Android implementation.
+  Future<bool> hasPermissions() async {
+    final android = _notifications
+        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+    if (android == null) return true;
+    final notificationsEnabled = await android.areNotificationsEnabled() ?? false;
+    final exactAlarmsEnabled = await android.canScheduleExactNotifications() ?? false;
+    return notificationsEnabled && exactAlarmsEnabled;
+  }
+
+  /// Re-establishes the evening reminder from the stored preference without
+  /// ever prompting the user: schedules it when already permitted, or turns
+  /// it off and records [eveningPermissionDenialReason] when not. Intended
+  /// for app start, where [setEveningEnabled]'s permission prompts would be
+  /// unexpected.
+  Future<void> restoreEvening() async {
+    if (!eveningEnabled) return;
+    if (await hasPermissions()) {
+      eveningPermissionDenialReason = null;
+      await scheduleEvening();
+      return;
+    }
+    await _prefs.setBool(_eveningEnabledKey, false);
+    eveningPermissionDenialReason = _permissionDenialMessage;
+  }
+
   /// Requests the runtime permissions the reminders need: POST_NOTIFICATIONS
   /// (Android 13+) and the exact-alarm permission (Android 12+). Returns
   /// whether both were granted. No-ops (returning true) on platforms
