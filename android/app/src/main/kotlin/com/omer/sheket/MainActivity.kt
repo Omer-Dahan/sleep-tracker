@@ -14,12 +14,30 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.time.Instant
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.launch
 
 class MainActivity : FlutterActivity() {
     companion object {
         private const val HEALTH_PERMISSION_REQUEST_CODE = 9001
+    }
+
+    /** Wraps a [MethodChannel.Result] so it can only ever be replied to once. */
+    private class OneShotResult(private val result: MethodChannel.Result) {
+        private val replied = AtomicBoolean(false)
+
+        fun success(data: Any?) {
+            if (replied.compareAndSet(false, true)) {
+                result.success(data)
+            }
+        }
+
+        fun error(errorCode: String, errorMessage: String?, errorDetails: Any?) {
+            if (replied.compareAndSet(false, true)) {
+                result.error(errorCode, errorMessage, errorDetails)
+            }
+        }
     }
 
     private val channelName = "sheket/usage"
@@ -31,7 +49,7 @@ class MainActivity : FlutterActivity() {
     private val permissionContract = PermissionController.createRequestPermissionResultContract()
 
     private var pendingNights: List<Pair<Long, Long>>? = null
-    private var pendingResult: MethodChannel.Result? = null
+    private var pendingResult: OneShotResult? = null
 
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,16 +59,40 @@ class MainActivity : FlutterActivity() {
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode != HEALTH_PERMISSION_REQUEST_CODE) return
-        val granted = permissionContract.parseResult(resultCode, data)
         val nights = pendingNights
         val result = pendingResult
         pendingNights = null
         pendingResult = null
         if (nights == null || result == null) return
-        if (!granted.containsAll(writeSleepPermission)) {
+
+        if (resultCode != RESULT_OK || data == null) {
+            NativeErrorLog.record(
+                this,
+                "MainActivity",
+                IllegalStateException("Health Connect permission flow cancelled: resultCode=$resultCode"),
+            )
+            result.error("cancelled", "Health Connect permission request was cancelled", null)
+            return
+        }
+
+        val granted = try {
+            permissionContract.parseResult(resultCode, data)
+        } catch (e: Exception) {
+            NativeErrorLog.record(this, "MainActivity", e)
+            result.error("permission_denied", "Failed to parse Health Connect permission result", null)
+            return
+        }
+
+        if (granted.isEmpty() || !granted.containsAll(writeSleepPermission)) {
+            NativeErrorLog.record(
+                this,
+                "MainActivity",
+                IllegalStateException("Health Connect sleep write permission denied"),
+            )
             result.error("permission_denied", "Health Connect sleep write permission denied", null)
             return
         }
+
         writeNights(nights, result)
     }
 
@@ -94,7 +136,7 @@ class MainActivity : FlutterActivity() {
                         val endMs = (night["endMs"] as? Number)?.toLong()
                         if (startMs == null || endMs == null) null else startMs to endMs
                     }
-                    requestPermissionsThenWrite(nights, result)
+                    requestPermissionsThenWrite(nights, OneShotResult(result))
                 }
                 else -> result.notImplemented()
             }
@@ -142,7 +184,7 @@ class MainActivity : FlutterActivity() {
         return "${packageInfo.versionName}+$versionCode"
     }
 
-    private fun requestPermissionsThenWrite(nights: List<Pair<Long, Long>>, result: MethodChannel.Result) {
+    private fun requestPermissionsThenWrite(nights: List<Pair<Long, Long>>, result: OneShotResult) {
         if (HealthConnectClient.getSdkStatus(this) != HealthConnectClient.SDK_AVAILABLE) {
             result.error("unavailable", "Health Connect is not available on this device", null)
             return
@@ -158,12 +200,19 @@ class MainActivity : FlutterActivity() {
                 if (granted.containsAll(writeSleepPermission)) {
                     writeNights(nights, result)
                 } else {
-                    pendingNights = nights
-                    pendingResult = result
-                    startActivityForResult(
-                        permissionContract.createIntent(this@MainActivity, writeSleepPermission),
-                        HEALTH_PERMISSION_REQUEST_CODE,
-                    )
+                    try {
+                        pendingNights = nights
+                        pendingResult = result
+                        startActivityForResult(
+                            permissionContract.createIntent(this@MainActivity, writeSleepPermission),
+                            HEALTH_PERMISSION_REQUEST_CODE,
+                        )
+                    } catch (e: Exception) {
+                        pendingNights = null
+                        pendingResult = null
+                        NativeErrorLog.record(this@MainActivity, "MainActivity", e)
+                        result.error("permission_request_failed", e.message, null)
+                    }
                 }
             } catch (e: Exception) {
                 NativeErrorLog.record(this@MainActivity, "MainActivity", e)
@@ -172,7 +221,7 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun writeNights(nights: List<Pair<Long, Long>>, result: MethodChannel.Result) {
+    private fun writeNights(nights: List<Pair<Long, Long>>, result: OneShotResult) {
         val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
             NativeErrorLog.record(this, "MainActivity", throwable)
             result.error("write_failed", throwable.message, null)
