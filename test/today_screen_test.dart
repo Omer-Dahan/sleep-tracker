@@ -165,4 +165,30 @@ void main() {
       expect(normalizeBarHeight(minutes, 3), 1.0);
     });
   });
+
+  group('averageBedtimeLabel', () {
+    Night nightAt(int hour, int minute) {
+      final start = DateTime(2026, 1, 1, hour, minute);
+      return Night(startUtc: start, endUtc: start.add(const Duration(hours: 7)), awakenings: 0, createdAt: start);
+    }
+
+    test('bedtimes either side of midnight average to a time near midnight', () {
+      final week = [nightAt(23, 30), nightAt(0, 30)];
+      expect(averageBedtimeLabel(week), '00:00');
+    });
+
+    test('bedtimes both before midnight average normally', () {
+      final week = [nightAt(22, 0), nightAt(23, 0)];
+      expect(averageBedtimeLabel(week), '22:30');
+    });
+
+    test('bedtimes both after midnight average normally', () {
+      final week = [nightAt(1, 0), nightAt(2, 0)];
+      expect(averageBedtimeLabel(week), '01:30');
+    });
+
+    test('an empty week keeps the placeholder', () {
+      expect(averageBedtimeLabel(const []), '–');
+    });
+  });
 }

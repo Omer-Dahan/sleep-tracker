@@ -3,6 +3,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../app.dart';
+import '../../core/health_card_selection.dart';
 import '../../core/reminder_planner.dart';
 import '../../core/scan_clock.dart';
 import '../../core/usage_source.dart';
@@ -253,6 +254,21 @@ double normalizeBarHeight(List<int?> minutesByDay, int index, {double floor = 0.
   if (max == min) return 1.0;
 
   return floor + (1 - floor) * (minutes - min) / (max - min);
+}
+
+/// Formats the average bedtime across [week] as `HH:mm`, averaging on the
+/// continuous night axis (see [bedtimeMinutesOnNightAxis]) so bedtimes
+/// either side of midnight (23:30, 00:30) average to a time near midnight
+/// rather than near noon. Returns the empty-week placeholder when [week]
+/// has no nights.
+String averageBedtimeLabel(List<Night> week) {
+  if (week.isEmpty) return '–';
+
+  const minutesPerDay = 24 * 60;
+  final average =
+      week.map((n) => bedtimeMinutesOnNightAxis(n.startUtc)).reduce((a, b) => a + b) / week.length;
+  final bedtime = Duration(minutes: average.round() % minutesPerDay);
+  return '${_twoDigits(bedtime.inHours)}:${_twoDigits(bedtime.inMinutes.remainder(60))}';
 }
 
 class _TodayContent extends StatelessWidget {
@@ -538,17 +554,10 @@ class _WeekSummaryCard extends StatelessWidget {
     final textTheme = Theme.of(context).textTheme;
     final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6);
 
-    String avgBedtime = '–';
+    final avgBedtime = averageBedtimeLabel(week);
     String avgDuration = '–';
     String avgAwakenings = '–';
     if (week.isNotEmpty) {
-      final bedtimeMinutes = week.map((n) {
-        final local = n.startUtc.toLocal();
-        return local.hour * 60 + local.minute;
-      }).reduce((a, b) => a + b) / week.length;
-      final bedtime = Duration(minutes: bedtimeMinutes.round());
-      avgBedtime = '${_twoDigits(bedtime.inHours)}:${_twoDigits(bedtime.inMinutes.remainder(60))}';
-
       final durationMinutes =
           week.map((n) => n.duration.inMinutes).reduce((a, b) => a + b) / week.length;
       avgDuration = _formatHoursMinutes(Duration(minutes: durationMinutes.round()));
