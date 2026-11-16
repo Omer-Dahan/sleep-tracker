@@ -75,6 +75,7 @@ class AppStrings {
   static const chartsPlaceholder = 'אין עדיין מספיק נתונים להצגת גרפים';
   static const chartsRangeWeek = 'שבוע';
   static const chartsRangeMonth = 'חודש';
+  static const chartsRangeSparse = 'אין מספיק לילות בטווח הזה. נסו את התצוגה החודשית.';
   static const chartsAverageDuration = 'ממוצע משך שינה';
   static const chartsPerNight = 'משך שינה לפי לילה';
   static const chartsBedtimeVsDuration = 'שעת שכיבה מול משך שינה';

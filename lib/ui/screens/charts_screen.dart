@@ -111,8 +111,9 @@ class _ChartsContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final sparse = nights.length < 2;
     final totalMinutes = nights.fold<int>(0, (sum, n) => sum + n.duration.inMinutes);
-    final averageMinutes = nights.isEmpty ? 0 : totalMinutes ~/ nights.length;
+    final averageMinutes = sparse ? 0 : totalMinutes ~/ nights.length;
     final hours = averageMinutes ~/ 60;
     final minutes = averageMinutes % 60;
 
@@ -154,45 +155,58 @@ class _ChartsContent extends StatelessWidget {
             ),
           ),
           const SizedBox(height: sectionGap),
-          SizedBox(
-            height: 120,
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(AppStrings.chartsAverageDuration, style: Theme.of(context).textTheme.titleMedium, textAlign: TextAlign.center),
-                const SizedBox(height: AppSpacing.sm),
-                Text(
-                  '$hours:${_twoDigits(minutes)}',
-                  style: Theme.of(context).textTheme.displayLarge?.copyWith(fontSize: 48),
-                  textAlign: TextAlign.center,
-                ),
-              ],
+          if (sparse)
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: AppSpacing.xl),
+              child: Text(
+                AppStrings.chartsRangeSparse,
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
+                    ),
+                textAlign: TextAlign.center,
+              ),
+            )
+          else ...[
+            SizedBox(
+              height: 120,
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Text(AppStrings.chartsAverageDuration, style: Theme.of(context).textTheme.titleMedium, textAlign: TextAlign.center),
+                  const SizedBox(height: AppSpacing.sm),
+                  Text(
+                    '$hours:${_twoDigits(minutes)}',
+                    style: Theme.of(context).textTheme.displayLarge?.copyWith(fontSize: 48),
+                    textAlign: TextAlign.center,
+                  ),
+                ],
+              ),
             ),
-          ),
-          const SizedBox(height: sectionGap),
-          SizedBox(
-            height: 220,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(AppStrings.chartsPerNight, style: Theme.of(context).textTheme.titleMedium),
-                const SizedBox(height: AppSpacing.sm),
-                Expanded(child: _DurationBarChart(nights: nights, range: range, repository: repository)),
-              ],
+            const SizedBox(height: sectionGap),
+            SizedBox(
+              height: 220,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(AppStrings.chartsPerNight, style: Theme.of(context).textTheme.titleMedium),
+                  const SizedBox(height: AppSpacing.sm),
+                  Expanded(child: _DurationBarChart(nights: nights, range: range, repository: repository)),
+                ],
+              ),
             ),
-          ),
-          const SizedBox(height: sectionGap),
-          SizedBox(
-            height: 240,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(AppStrings.chartsBedtimeVsDuration, style: Theme.of(context).textTheme.titleMedium),
-                const SizedBox(height: AppSpacing.sm),
-                Expanded(child: _BedtimeDurationChart(nights: nights)),
-              ],
+            const SizedBox(height: sectionGap),
+            SizedBox(
+              height: 240,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Text(AppStrings.chartsBedtimeVsDuration, style: Theme.of(context).textTheme.titleMedium),
+                  const SizedBox(height: AppSpacing.sm),
+                  Expanded(child: _BedtimeDurationChart(nights: nights)),
+                ],
+              ),
             ),
-          ),
+          ],
         ],
       ),
     );
