@@ -27,6 +27,18 @@ class AppStrings {
   static const todayAvgDuration = 'משך שינה ממוצע';
   static const todayAvgAwakenings = 'ממוצע התעוררויות';
   static const todayReminderOff = 'תזכורת ערב כבויה';
+  static const todaySensorSupported = 'אומת מחיישנים';
+  static const todaySensorNoData = 'לא אומת';
+  static const todaySensorConflict = 'יש פער בין המקורות';
+  static const todaySensorSheetTitle = 'אימות מחיישני תנועה';
+  static const todaySensorSheetSupported =
+      'חיישן התנועה של הטלפון תומך בשעות השינה שזוהו משימוש במסך.';
+  static const todaySensorSheetConflict =
+      'חיישן התנועה מזהה תנועה בחלק גדול מהחלון, בניגוד לשעות השינה שזוהו משימוש במסך.';
+  static const todaySensorSheetNoData =
+      'אין עדיין מספיק נתוני חיישן לאימות הלילה הזה.';
+  static const todaySensorSheetUsageDuration = 'משך שינה לפי שימוש במסך:';
+  static const todaySensorSheetSensorMatch = 'התאמה לפי חיישן התנועה:';
 
   static const chartsTitle = 'גרפים';
   static const chartsPlaceholder = 'אין עדיין מספיק נתונים להצגת גרפים';
@@ -59,6 +71,13 @@ class AppStrings {
       'שמירת נתוני השינה ב-Health Connect נכשלה. ננסה שוב בפעם הבאה.';
   static const settingsHealthWriteUnexpectedError =
       'אירעה שגיאה לא צפויה בחיבור ל-Health Connect, כך שנתוני השינה לא נשמרים שם.';
+  static const settingsSensorSection = 'אימות תנועה';
+  static const settingsSensorToggle = 'אימות מחיישני תנועה';
+  static const settingsSensorExplanation =
+      'חיישן התנועה של הטלפון עוזר לאמת את שעות השינה שזוהו משימוש במסך. '
+      'כל העיבוד מתבצע על המכשיר בלבד ואינו נשלח לשום שרת.';
+  static const settingsSensorDenied =
+      'ההרשאה לחיישן התנועה לא ניתנה, כך שהלילות לא מאומתים מחיישנים.';
   static const settingsRemindersSection = 'תזכורות';
   static const settingsEveningReminder = 'תזכורת לפני השינה';
   static const settingsMorningReminder = 'סיכום בוקר';

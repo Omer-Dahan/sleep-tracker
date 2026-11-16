@@ -10,6 +10,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/health_writer.dart';
 import '../../core/reminder_planner.dart';
+import '../../core/sensor_source.dart';
 import '../../core/usage_source.dart';
 import '../../data/night_repository.dart';
 import '../strings.dart';
@@ -29,10 +30,16 @@ enum _HealthWriteStatus {
 }
 
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key, required this.usageSource, required this.nightRepository});
+  const SettingsScreen({
+    super.key,
+    required this.usageSource,
+    required this.nightRepository,
+    required this.sensorSource,
+  });
 
   final UsageSource usageSource;
   final NightRepository nightRepository;
+  final SensorSource sensorSource;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -49,6 +56,9 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   String? _eveningTimeLabel;
   String? _eveningDenialReason;
   bool _exporting = false;
+  bool _sensorCorroborationEnabled = false;
+  bool _sensorCorroborationBusy = false;
+  bool _sensorCorroborationDenied = false;
   String _appVersion = '1.0.0';
   Map<Object?, Object?>? _healthDiagnostics;
   static const _diagnosticsChannel = MethodChannel('sheket/diagnostics');
@@ -64,6 +74,44 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     // broken Health Connect.
     _checkHealthWriteState();
     _loadAppVersion();
+    _loadSensorCorroborationState();
+  }
+
+  Future<void> _loadSensorCorroborationState() async {
+    final enabled = await widget.nightRepository.isSensorCorroborationEnabled();
+    if (mounted) setState(() => _sensorCorroborationEnabled = enabled);
+  }
+
+  /// Turning the toggle on requests the ACTIVITY_RECOGNITION permission and,
+  /// only if it's granted, registers for Sleep API updates and backfills
+  /// recent nights. Turning it off is immediate and local.
+  Future<void> _setSensorCorroborationEnabled(bool value) async {
+    if (_sensorCorroborationBusy) return;
+    if (!value) {
+      await widget.nightRepository.disableSensorCorroboration();
+      if (mounted) {
+        setState(() {
+          _sensorCorroborationEnabled = false;
+          _sensorCorroborationDenied = false;
+        });
+      }
+      return;
+    }
+
+    setState(() {
+      _sensorCorroborationBusy = true;
+      _sensorCorroborationDenied = false;
+    });
+    final granted = await widget.sensorSource.register();
+    if (granted) {
+      await widget.nightRepository.enableSensorCorroboration(widget.sensorSource);
+    }
+    if (!mounted) return;
+    setState(() {
+      _sensorCorroborationEnabled = granted;
+      _sensorCorroborationBusy = false;
+      _sensorCorroborationDenied = !granted;
+    });
   }
 
   Future<void> _loadHealthDiagnostics() async {
@@ -370,6 +418,28 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                             await _planner!.setMorningEnabled(value);
                           },
                   ),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.xxl),
+            _SettingsSection(
+              title: AppStrings.settingsSensorSection,
+              children: [
+                _SettingsRow(
+                  label: AppStrings.settingsSensorToggle,
+                  subtitle: _sensorCorroborationDenied
+                      ? AppStrings.settingsSensorDenied
+                      : AppStrings.settingsSensorExplanation,
+                  trailing: _sensorCorroborationBusy
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : Switch(
+                          value: _sensorCorroborationEnabled,
+                          onChanged: _setSensorCorroborationEnabled,
+                        ),
                 ),
               ],
             ),

@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/reminder_planner.dart';
 import 'core/scan_clock.dart';
+import 'core/sensor_source.dart';
 import 'core/usage_source.dart';
 import 'data/demo_seed.dart';
 import 'data/night_repository.dart';
@@ -47,12 +48,18 @@ Route<void> nightScreenRoute(BuildContext context, {required Night night, requir
 }
 
 class SheketApp extends StatelessWidget {
-  SheketApp({super.key, UsageSource? usageSource, NightRepository? nightRepository})
-      : usageSource = usageSource ?? PlatformUsageSource(),
-        nightRepository = nightRepository ?? (kSeedDemo ? InMemoryNightRepository() : SqfliteNightRepository());
+  SheketApp({
+    super.key,
+    UsageSource? usageSource,
+    NightRepository? nightRepository,
+    SensorSource? sensorSource,
+  }) : usageSource = usageSource ?? PlatformUsageSource(),
+       nightRepository = nightRepository ?? (kSeedDemo ? InMemoryNightRepository() : SqfliteNightRepository()),
+       sensorSource = sensorSource ?? PlatformSensorSource();
 
   final UsageSource usageSource;
   final NightRepository nightRepository;
+  final SensorSource sensorSource;
 
   @override
   Widget build(BuildContext context) {
@@ -79,17 +86,26 @@ class SheketApp extends StatelessWidget {
       },
       home: UsagePermissionGate(
         usageSource: usageSource,
-        child: _NavShell(usageSource: usageSource, nightRepository: nightRepository),
+        child: _NavShell(
+          usageSource: usageSource,
+          nightRepository: nightRepository,
+          sensorSource: sensorSource,
+        ),
       ),
     );
   }
 }
 
 class _NavShell extends StatefulWidget {
-  const _NavShell({required this.usageSource, required this.nightRepository});
+  const _NavShell({
+    required this.usageSource,
+    required this.nightRepository,
+    required this.sensorSource,
+  });
 
   final UsageSource usageSource;
   final NightRepository nightRepository;
+  final SensorSource sensorSource;
 
   @override
   State<_NavShell> createState() => _NavShellState();
@@ -207,7 +223,11 @@ class _NavShellState extends State<_NavShell> with SingleTickerProviderStateMixi
         onOpenSettings: () => _selectTab(2),
       ),
       ChartsScreen(repository: widget.nightRepository),
-      SettingsScreen(usageSource: widget.usageSource, nightRepository: widget.nightRepository),
+      SettingsScreen(
+        usageSource: widget.usageSource,
+        nightRepository: widget.nightRepository,
+        sensorSource: widget.sensorSource,
+      ),
     ];
     return Scaffold(
       body: Stack(

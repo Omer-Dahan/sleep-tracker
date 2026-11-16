@@ -6,6 +6,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:sheket/core/sensor_source.dart';
 import 'package:sheket/core/usage_source.dart';
 import 'package:sheket/data/night_repository.dart';
 import 'package:sheket/ui/screens/settings_screen.dart';
@@ -70,7 +71,7 @@ void main() {
     });
 
     final repository = await _repositoryWithOneNight();
-    await tester.pumpWidget(_wrap(SettingsScreen(usageSource: FakeUsageSource(), nightRepository: repository)));
+    await tester.pumpWidget(_wrap(SettingsScreen(usageSource: FakeUsageSource(), nightRepository: repository, sensorSource: FakeSensorSource())));
     await tester.pumpAndSettle();
 
     await tester.tap(find.byType(Switch).first);
@@ -94,7 +95,7 @@ void main() {
     _mockHealthChannel((call) async => throw PlatformException(code: 'permission_denied'));
 
     final repository = await _repositoryWithOneNight();
-    await tester.pumpWidget(_wrap(SettingsScreen(usageSource: FakeUsageSource(), nightRepository: repository)));
+    await tester.pumpWidget(_wrap(SettingsScreen(usageSource: FakeUsageSource(), nightRepository: repository, sensorSource: FakeSensorSource())));
     await tester.pumpAndSettle();
 
     await tester.tap(find.byType(Switch).first);
@@ -108,7 +109,7 @@ void main() {
     _mockHealthChannel((call) async => throw PlatformException(code: 'unavailable'));
 
     final repository = await _repositoryWithOneNight();
-    await tester.pumpWidget(_wrap(SettingsScreen(usageSource: FakeUsageSource(), nightRepository: repository)));
+    await tester.pumpWidget(_wrap(SettingsScreen(usageSource: FakeUsageSource(), nightRepository: repository, sensorSource: FakeSensorSource())));
     await tester.pumpAndSettle();
 
     await tester.tap(find.byType(Switch).first);
@@ -122,7 +123,7 @@ void main() {
     _mockHealthChannel((call) async => throw PlatformException(code: 'hc_missing'));
 
     final repository = await _repositoryWithOneNight();
-    await tester.pumpWidget(_wrap(SettingsScreen(usageSource: FakeUsageSource(), nightRepository: repository)));
+    await tester.pumpWidget(_wrap(SettingsScreen(usageSource: FakeUsageSource(), nightRepository: repository, sensorSource: FakeSensorSource())));
     await tester.pumpAndSettle();
 
     await tester.tap(find.byType(Switch).first);
@@ -138,7 +139,7 @@ void main() {
     _mockHealthChannel((call) async => throw PlatformException(code: 'hc_update_required'));
 
     final repository = await _repositoryWithOneNight();
-    await tester.pumpWidget(_wrap(SettingsScreen(usageSource: FakeUsageSource(), nightRepository: repository)));
+    await tester.pumpWidget(_wrap(SettingsScreen(usageSource: FakeUsageSource(), nightRepository: repository, sensorSource: FakeSensorSource())));
     await tester.pumpAndSettle();
 
     await tester.tap(find.byType(Switch).first);
@@ -154,7 +155,7 @@ void main() {
     _mockHealthChannel((call) async => throw PlatformException(code: 'hc_no_permission_screen'));
 
     final repository = await _repositoryWithOneNight();
-    await tester.pumpWidget(_wrap(SettingsScreen(usageSource: FakeUsageSource(), nightRepository: repository)));
+    await tester.pumpWidget(_wrap(SettingsScreen(usageSource: FakeUsageSource(), nightRepository: repository, sensorSource: FakeSensorSource())));
     await tester.pumpAndSettle();
 
     await tester.tap(find.byType(Switch).first);
@@ -169,7 +170,7 @@ void main() {
     _mockHealthChannel((call) async => throw PlatformException(code: 'write_failed'));
 
     final repository = await _repositoryWithOneNight();
-    await tester.pumpWidget(_wrap(SettingsScreen(usageSource: FakeUsageSource(), nightRepository: repository)));
+    await tester.pumpWidget(_wrap(SettingsScreen(usageSource: FakeUsageSource(), nightRepository: repository, sensorSource: FakeSensorSource())));
     await tester.pumpAndSettle();
 
     await tester.tap(find.byType(Switch).first);
@@ -190,7 +191,7 @@ void main() {
     );
 
     final repository = await _repositoryWithOneNight();
-    await tester.pumpWidget(_wrap(SettingsScreen(usageSource: FakeUsageSource(), nightRepository: repository)));
+    await tester.pumpWidget(_wrap(SettingsScreen(usageSource: FakeUsageSource(), nightRepository: repository, sensorSource: FakeSensorSource())));
     await tester.pumpAndSettle();
 
     await tester.tap(find.byType(Switch).first);
@@ -210,13 +211,13 @@ void main() {
     });
 
     final repository = await _repositoryWithOneNight();
-    await tester.pumpWidget(_wrap(SettingsScreen(usageSource: FakeUsageSource(), nightRepository: repository)));
+    await tester.pumpWidget(_wrap(SettingsScreen(usageSource: FakeUsageSource(), nightRepository: repository, sensorSource: FakeSensorSource())));
     await tester.pumpAndSettle();
 
     await tester.tap(find.byType(Switch).first);
     await tester.pump();
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
-    expect(find.byType(Switch), findsNWidgets(2));
+    expect(find.byType(Switch), findsNWidgets(3));
 
     // No switch is rendered while busy, so there is nothing to tap again.
     expect(calls, hasLength(1));

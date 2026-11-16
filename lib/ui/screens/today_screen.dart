@@ -31,12 +31,19 @@ class _TodayScreenState extends State<TodayScreen> {
   bool _loading = true;
   bool _reminderEnabled = false;
   String? _reminderTimeLabel;
+  bool _sensorCorroborationEnabled = false;
 
   @override
   void initState() {
     super.initState();
     _load();
     _loadReminderStatus();
+    _loadSensorCorroborationStatus();
+  }
+
+  Future<void> _loadSensorCorroborationStatus() async {
+    final enabled = await widget.repository.isSensorCorroborationEnabled();
+    if (mounted) setState(() => _sensorCorroborationEnabled = enabled);
   }
 
   Future<void> _load() async {
@@ -106,6 +113,7 @@ class _TodayScreenState extends State<TodayScreen> {
                     reminderEnabled: _reminderEnabled,
                     reminderTimeLabel: _reminderTimeLabel,
                     onOpenSettings: widget.onOpenSettings,
+                    sensorCorroborationEnabled: _sensorCorroborationEnabled,
                   ),
       ),
     );
@@ -255,6 +263,7 @@ class _TodayContent extends StatelessWidget {
     required this.reminderEnabled,
     required this.reminderTimeLabel,
     required this.onOpenSettings,
+    required this.sensorCorroborationEnabled,
   });
 
   final Night night;
@@ -264,6 +273,7 @@ class _TodayContent extends StatelessWidget {
   final bool reminderEnabled;
   final String? reminderTimeLabel;
   final VoidCallback? onOpenSettings;
+  final bool sensorCorroborationEnabled;
 
   @override
   Widget build(BuildContext context) {
@@ -297,7 +307,12 @@ class _TodayContent extends StatelessWidget {
           const SizedBox(height: AppSpacing.xxl),
           _FadeSlideIn(
             delay: Duration.zero,
-            child: _NightOpenRow(night: night, segments: segments, repository: repository),
+            child: _NightOpenRow(
+              night: night,
+              segments: segments,
+              repository: repository,
+              sensorCorroborationEnabled: sensorCorroborationEnabled,
+            ),
           ),
           const SizedBox(height: AppSpacing.sm),
           Text(
@@ -320,11 +335,17 @@ class _TodayContent extends StatelessWidget {
 }
 
 class _NightOpenRow extends StatelessWidget {
-  const _NightOpenRow({required this.night, required this.segments, required this.repository});
+  const _NightOpenRow({
+    required this.night,
+    required this.segments,
+    required this.repository,
+    required this.sensorCorroborationEnabled,
+  });
 
   final Night night;
   final List<NightSegment> segments;
   final NightRepository repository;
+  final bool sensorCorroborationEnabled;
 
   @override
   Widget build(BuildContext context) {
@@ -361,6 +382,10 @@ class _NightOpenRow extends StatelessWidget {
                     Text(AppStrings.todayLastNightTitle, style: textTheme.titleMedium),
                     const SizedBox(height: AppSpacing.xs),
                     Text(subtitle, style: textTheme.bodyMedium?.copyWith(color: muted)),
+                    if (sensorCorroborationEnabled) ...[
+                      const SizedBox(height: AppSpacing.sm),
+                      _CorroborationBadge(night: night),
+                    ],
                   ],
                 ),
               ),
@@ -374,6 +399,116 @@ class _NightOpenRow extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Where a night's sensor-corroboration numbers (as stored on [Night] by
+/// [NightRepository.applyCorroboration]) land for badge purposes: a night
+/// never checked, or checked but with too little overlap and too low
+/// confidence to call either way, reads the same as "no data" so the badge
+/// never claims more than it knows.
+enum _CorroborationStatus { supported, conflict, noData }
+
+_CorroborationStatus _corroborationStatusOf(Night night) {
+  if (night.sensorSupported == true) return _CorroborationStatus.supported;
+  if (night.sensorConflict == true) return _CorroborationStatus.conflict;
+  return _CorroborationStatus.noData;
+}
+
+/// Small badge on the tonight card showing whether sensor data backs up,
+/// contradicts, or simply doesn't cover this night. Tapping it opens a sheet
+/// with both the usage-derived duration and the sensor-derived number behind
+/// the badge.
+class _CorroborationBadge extends StatelessWidget {
+  const _CorroborationBadge({required this.night});
+
+  final Night night;
+
+  @override
+  Widget build(BuildContext context) {
+    final status = _corroborationStatusOf(night);
+    final colorScheme = Theme.of(context).colorScheme;
+    final (label, icon, color) = switch (status) {
+      _CorroborationStatus.supported => (
+          AppStrings.todaySensorSupported,
+          Icons.verified_outlined,
+          colorScheme.secondary,
+        ),
+      _CorroborationStatus.conflict => (
+          AppStrings.todaySensorConflict,
+          Icons.error_outline,
+          colorScheme.error,
+        ),
+      _CorroborationStatus.noData => (
+          AppStrings.todaySensorNoData,
+          Icons.help_outline,
+          colorScheme.onSurface.withValues(alpha: 0.6),
+        ),
+    };
+
+    return PressScale(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppRadii.card),
+        onTap: () => _showCorroborationSheet(context, night, status),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
+          decoration: BoxDecoration(
+            border: Border.all(color: color.withValues(alpha: 0.4)),
+            borderRadius: BorderRadius.circular(AppRadii.card),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 14, color: color),
+              const SizedBox(width: AppSpacing.xs),
+              Text(label, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: color)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+void _showCorroborationSheet(BuildContext context, Night night, _CorroborationStatus status) {
+  final confidencePercent =
+      night.sensorConfidence == null ? null : (night.sensorConfidence! * 100).round();
+  final explanation = switch (status) {
+    _CorroborationStatus.supported => AppStrings.todaySensorSheetSupported,
+    _CorroborationStatus.conflict => AppStrings.todaySensorSheetConflict,
+    _CorroborationStatus.noData => AppStrings.todaySensorSheetNoData,
+  };
+
+  showModalBottomSheet<void>(
+    context: context,
+    showDragHandle: true,
+    builder: (sheetContext) {
+      final muted = Theme.of(sheetContext).colorScheme.onSurface.withValues(alpha: 0.6);
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(AppSpacing.xl, AppSpacing.sm, AppSpacing.xl, AppSpacing.xxl),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(AppStrings.todaySensorSheetTitle, style: Theme.of(sheetContext).textTheme.titleMedium),
+            const SizedBox(height: AppSpacing.md),
+            Text(explanation, style: Theme.of(sheetContext).textTheme.bodyMedium),
+            const SizedBox(height: AppSpacing.lg),
+            Text(
+              '${AppStrings.todaySensorSheetUsageDuration} ${_formatHoursMinutes(night.duration)}',
+              style: Theme.of(sheetContext).textTheme.bodyMedium?.copyWith(color: muted),
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            Text(
+              confidencePercent == null
+                  ? '${AppStrings.todaySensorSheetSensorMatch} –'
+                  : '${AppStrings.todaySensorSheetSensorMatch} $confidencePercent%',
+              style: Theme.of(sheetContext).textTheme.bodyMedium?.copyWith(color: muted),
+            ),
+          ],
+        ),
+      );
+    },
+  );
 }
 
 class _WeekSummaryCard extends StatelessWidget {

@@ -221,6 +221,19 @@ abstract class NightRepository {
     await prefs.setBool(_sensorCorroborationEnabledKey, true);
   }
 
+  /// Turns sensor corroboration off. Nights already corroborated keep their
+  /// stored values; only future syncs stop checking sensor data.
+  Future<void> disableSensorCorroboration() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_sensorCorroborationEnabledKey, false);
+  }
+
+  /// Whether sensor corroboration is currently turned on.
+  Future<bool> isSensorCorroborationEnabled() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_sensorCorroborationEnabledKey) ?? false;
+  }
+
   /// Reads [lookbackDays] of usage events day by day, runs [findSleepWindow]
   /// on each day, and upserts whatever nights are found.
   Future<void> syncFromUsageSource(
