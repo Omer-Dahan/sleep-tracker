@@ -53,7 +53,7 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  testWidgets('today screen renders the final counter and skips the fade-in wrapper when animations are disabled', (tester) async {
+  testWidgets('today screen renders the final counter and final opacity when animations are disabled', (tester) async {
     final repository = await _seededRepository();
     await tester.pumpWidget(_wrap(
       TodayScreen(repository: repository, usageSource: FakeUsageSource()),
@@ -62,16 +62,18 @@ void main() {
 
     // Flush the repository's async load without settling, to catch the
     // screen's very first rendered frame once the data arrives.
-    for (var i = 0; i < 4; i++) {
+    for (var i = 0; i < 10; i++) {
       await tester.pump();
     }
 
     expect(_counterFinder, findsOneWidget);
-    expect(find.byType(Opacity), findsNothing);
-
-    // Drain the week strip's (otherwise pointless, under reduced motion)
-    // stagger timers so none are left pending when the test tears down.
-    await tester.pump(const Duration(milliseconds: 500));
+    // The entrance choreography's fade stages still build their Opacity
+    // wrappers under reduced motion, but the shared controller jumps
+    // straight to its end value, so every one of them is already fully
+    // opaque on this first frame.
+    for (final opacity in tester.widgetList<Opacity>(find.byType(Opacity))) {
+      expect(opacity.opacity, 1.0);
+    }
   });
 
   testWidgets('counter reaches its final value once the animation settles', (tester) async {

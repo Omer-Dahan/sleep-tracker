@@ -45,6 +45,44 @@ Widget _wrap(Widget child, {ThemeData? theme}) {
   );
 }
 
+String _formatHoursMinutesForTest(Duration duration) {
+  final hours = duration.inHours;
+  final minutes = duration.inMinutes.remainder(60);
+  return '$hours:${minutes.toString().padLeft(2, '0')}';
+}
+
+Future<(Night, List<Night>)> _loadedNightAndWeek(InMemoryNightRepository repository) async {
+  final night = await repository.latestNight();
+  final since = DateTime.now().subtract(const Duration(days: 6));
+  final week = await repository.nightsSince(DateTime(since.year, since.month, since.day));
+  return (night!, week);
+}
+
+void _expectEntranceFinalValues(WidgetTester tester, Night night, List<Night> week) {
+  final heroDuration = _formatHoursMinutesForTest(night.duration);
+  expect(find.text(heroDuration), findsAtLeastNWidgets(1));
+
+  final avgDurationMinutes = week.map((n) => n.duration.inMinutes).reduce((a, b) => a + b) / week.length;
+  final avgDuration = _formatHoursMinutesForTest(Duration(minutes: avgDurationMinutes.round()));
+  expect(find.text(avgDuration), findsAtLeastNWidgets(1));
+
+  final avgAwakeningsValue = week.map((n) => n.awakenings).reduce((a, b) => a + b) / week.length;
+  final avgAwakenings = avgAwakeningsValue == avgAwakeningsValue.roundToDouble()
+      ? avgAwakeningsValue.toStringAsFixed(0)
+      : avgAwakeningsValue.toStringAsFixed(1);
+  expect(find.text(avgAwakenings), findsOneWidget);
+
+  expect(find.text(averageBedtimeLabel(week)), findsAtLeastNWidgets(1));
+
+  // The seeded week's nights are all the same length, so every week bar
+  // should be drawn at its full width once the entrance has resolved.
+  final bars = tester.widgetList<FractionallySizedBox>(find.byType(FractionallySizedBox));
+  expect(bars, isNotEmpty);
+  for (final box in bars) {
+    expect(box.widthFactor, closeTo(1.0, 1e-9));
+  }
+}
+
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
@@ -74,6 +112,40 @@ void main() {
     expect(find.text(AppStrings.todayLastNightTitle), findsOneWidget);
     expect(find.text(AppStrings.todayDragHint), findsOneWidget);
   });
+
+  testWidgets(
+    'entrance choreography renders final values on the first frame under reduced motion',
+    (tester) async {
+      final repository = await _seededRepository();
+      await tester.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(disableAnimations: true),
+          child: _wrap(TodayScreen(repository: repository, usageSource: FakeUsageSource())),
+        ),
+      );
+      for (var i = 0; i < 10; i++) {
+        await tester.pump();
+      }
+
+      final (night, week) = await _loadedNightAndWeek(repository);
+      _expectEntranceFinalValues(tester, night, week);
+    },
+  );
+
+  testWidgets(
+    'entrance choreography renders the same final values once the sequence finishes',
+    (tester) async {
+      final repository = await _seededRepository();
+      await tester.pumpWidget(_wrap(TodayScreen(repository: repository, usageSource: FakeUsageSource())));
+      for (var i = 0; i < 10; i++) {
+        await tester.pump();
+      }
+      await tester.pump(const Duration(milliseconds: 900));
+
+      final (night, week) = await _loadedNightAndWeek(repository);
+      _expectEntranceFinalValues(tester, night, week);
+    },
+  );
 
   testWidgets('shows the keep-rhythm health card for calm seeded data', (tester) async {
     final repository = await _seededRepository();

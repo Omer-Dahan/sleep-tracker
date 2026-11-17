@@ -218,13 +218,22 @@ double normalizeBarHeight(List<int?> minutesByDay, int index, {double floor = 0.
 /// rather than near noon. Returns the empty-week placeholder when [week]
 /// has no nights.
 String averageBedtimeLabel(List<Night> week) {
-  if (week.isEmpty) return '–';
+  final minutes = _averageBedtimeMinutes(week);
+  if (minutes == null) return '–';
+  final bedtime = Duration(minutes: minutes);
+  return '${_twoDigits(bedtime.inHours)}:${_twoDigits(bedtime.inMinutes.remainder(60))}';
+}
+
+/// The numeric minute-of-day (0..1439) backing [averageBedtimeLabel], shared
+/// with the hero stat row's count-up animation so both read off the same
+/// number.
+int? _averageBedtimeMinutes(List<Night> week) {
+  if (week.isEmpty) return null;
 
   const minutesPerDay = 24 * 60;
   final average =
       week.map((n) => bedtimeMinutesOnNightAxis(n.startUtc)).reduce((a, b) => a + b) / week.length;
-  final bedtime = Duration(minutes: average.round() % minutesPerDay);
-  return '${_twoDigits(bedtime.inHours)}:${_twoDigits(bedtime.inMinutes.remainder(60))}';
+  return average.round() % minutesPerDay;
 }
 
 /// Where a night's sensor-corroboration numbers (as stored on [Night] by
@@ -276,7 +285,50 @@ List<DateTime> _awakeningMarksFor(Night night, List<NightSegment> segments) {
   return marks.take(night.awakenings).toList();
 }
 
-class _TodayContent extends StatelessWidget {
+/// The entrance choreography's timing, all as offsets in milliseconds within
+/// the sequence's fixed [totalMs] span. One [AnimationController] of that
+/// duration drives every stage below through [_stage].
+class _Entrance {
+  static const totalMs = 900;
+
+  static const axisFadeEnd = 160;
+
+  static const bandGrowEnd = 420;
+  static const awakeningStagger = 40;
+  static const awakeningDuration = 160;
+
+  static const heroCountEnd = 700;
+  static const heroScaleEnd = 300;
+
+  static const summaryStart = 80;
+  static const summaryEnd = 300;
+
+  static const weekBarsStart = 200;
+  static const weekBarStagger = 45;
+  static const weekBarDuration = 260;
+  static const weekLabelDelay = 60;
+  static const weekLabelDuration = 150;
+
+  static const statsStart = 380;
+  static const statStagger = 60;
+  static const statDuration = 400;
+
+  static const tipStart = 680;
+  static const tipEnd = 900;
+}
+
+/// The eased progress (0..1) of a stage spanning [startMs] to [endMs] within
+/// the entrance sequence, given the sequence's own overall progress [t]
+/// (0..1). At `t == 1` every stage resolves to `1`, regardless of [curve],
+/// which is what lets reduced motion simply jump the driving controller to
+/// its end value and render every stage's final state on the first frame.
+double _stage(double t, int startMs, int endMs, Curve curve) {
+  final begin = (startMs / _Entrance.totalMs).clamp(0.0, 1.0);
+  final end = (endMs / _Entrance.totalMs).clamp(0.0, 1.0);
+  return Interval(begin, end, curve: curve).transform(t.clamp(0.0, 1.0));
+}
+
+class _TodayContent extends StatefulWidget {
   const _TodayContent({
     required this.night,
     required this.week,
@@ -290,12 +342,47 @@ class _TodayContent extends StatelessWidget {
   final NightRepository repository;
 
   @override
+  State<_TodayContent> createState() => _TodayContentState();
+}
+
+class _TodayContentState extends State<_TodayContent> with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  bool _started = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(vsync: this, duration: const Duration(milliseconds: _Entrance.totalMs));
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_started) return;
+    _started = true;
+    if (reduceMotion(context)) {
+      _controller.value = 1.0;
+    } else {
+      _controller.forward();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final ink = Theme.of(context).colorScheme.onSurface;
     final muted = ink.withValues(alpha: 0.6);
     final hairline =
         Theme.of(context).brightness == Brightness.dark ? AppColorsDark.cardBorder : AppColorsLight.cardBorder;
+
+    final night = widget.night;
+    final week = widget.week;
 
     final duration = night.duration;
     final statusLabel = switch (_corroborationStatusOf(night)) {
@@ -306,16 +393,13 @@ class _TodayContent extends StatelessWidget {
     final summaryLine =
         '${_formatTime(night.startUtc)} עד ${_formatTime(night.endUtc)} · ${_awakeningsLabel(night.awakenings)} · $statusLabel';
 
-    var avgDuration = '–';
-    var avgAwakenings = '–';
+    double? avgDurationMinutes;
+    double? avgAwakenings;
     if (week.isNotEmpty) {
-      final durationMinutes = week.map((n) => n.duration.inMinutes).reduce((a, b) => a + b) / week.length;
-      avgDuration = _formatHoursMinutes(Duration(minutes: durationMinutes.round()));
-
-      final awakenings = week.map((n) => n.awakenings).reduce((a, b) => a + b) / week.length;
-      avgAwakenings =
-          awakenings == awakenings.roundToDouble() ? awakenings.toStringAsFixed(0) : awakenings.toStringAsFixed(1);
+      avgDurationMinutes = week.map((n) => n.duration.inMinutes).reduce((a, b) => a + b) / week.length;
+      avgAwakenings = week.map((n) => n.awakenings).reduce((a, b) => a + b) / week.length;
     }
+    final avgBedtimeMinutes = _averageBedtimeMinutes(week);
 
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(AppSpacing.xl, AppSpacing.lg, AppSpacing.xl, AppSpacing.xxl),
@@ -324,7 +408,7 @@ class _TodayContent extends StatelessWidget {
         children: [
           _HeaderRow(now: DateTime.now()),
           const SizedBox(height: AppSpacing.xxl),
-          _NightBand(night: night, segments: segments),
+          _NightBand(night: night, segments: widget.segments, controller: _controller),
           const SizedBox(height: AppSpacing.xl),
           Text(
             AppStrings.todaySleepDuration,
@@ -332,30 +416,44 @@ class _TodayContent extends StatelessWidget {
             style: TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w500, fontSize: 13, color: muted),
           ),
           const SizedBox(height: AppSpacing.xs),
-          TweenAnimationBuilder<double>(
-            tween: Tween(begin: 0, end: duration.inMinutes.toDouble()),
-            duration: reduceMotion(context) ? Duration.zero : AppDurations.counter,
-            curve: AppCurves.counter,
-            builder: (context, minutes, _) => Text(
-              _formatHoursMinutes(Duration(minutes: minutes.round())),
-              textAlign: TextAlign.center,
-              style: textTheme.displayLarge?.copyWith(
-                fontSize: 64,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
+          AnimatedBuilder(
+            animation: _controller,
+            builder: (context, _) {
+              final countT = _stage(_controller.value, 0, _Entrance.heroCountEnd, AppCurves.counter);
+              final scaleT = _stage(_controller.value, 0, _Entrance.heroScaleEnd, AppCurves.counter);
+              final minutes = duration.inMinutes * countT;
+              final scale = 1.02 + (1.0 - 1.02) * scaleT;
+              return Transform.scale(
+                scale: scale,
+                child: Text(
+                  _formatHoursMinutes(Duration(minutes: minutes.round())),
+                  textAlign: TextAlign.center,
+                  style: textTheme.displayLarge?.copyWith(
+                    fontSize: 64,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              );
+            },
           ),
           const SizedBox(height: AppSpacing.sm),
-          Text(
-            summaryLine,
-            textAlign: TextAlign.center,
-            style: TextStyle(fontFamily: AppFonts.body, fontSize: 15, color: muted),
+          AnimatedBuilder(
+            animation: _controller,
+            builder: (context, child) {
+              final t = _stage(_controller.value, _Entrance.summaryStart, _Entrance.summaryEnd, AppCurves.enter);
+              return Opacity(opacity: t, child: Transform.translate(offset: Offset(0, 6 * (1 - t)), child: child));
+            },
+            child: Text(
+              summaryLine,
+              textAlign: TextAlign.center,
+              style: TextStyle(fontFamily: AppFonts.body, fontSize: 15, color: muted),
+            ),
           ),
           const SizedBox(height: AppSpacing.xl),
           Divider(height: 1, thickness: 1, color: hairline),
           _FadeSlideIn(
             delay: Duration.zero,
-            child: _NightOpenRow(night: night, repository: repository),
+            child: _NightOpenRow(night: night, repository: widget.repository),
           ),
           Padding(
             padding: const EdgeInsets.only(bottom: AppSpacing.lg),
@@ -364,20 +462,51 @@ class _TodayContent extends StatelessWidget {
               style: TextStyle(fontFamily: AppFonts.body, fontSize: 12, color: muted),
             ),
           ),
-          _WeekBars(week: week, ink: ink),
+          _WeekBars(week: week, ink: ink, controller: _controller),
           const SizedBox(height: AppSpacing.xl),
           Divider(height: 1, thickness: 1, color: hairline),
           const SizedBox(height: AppSpacing.lg),
-          _StatRow(label: AppStrings.todayAvgBedtime, value: averageBedtimeLabel(week), ink: ink, muted: muted),
+          _StatRow(
+            controller: _controller,
+            index: 0,
+            label: AppStrings.todayAvgBedtime,
+            targetValue: avgBedtimeMinutes?.toDouble(),
+            formatter: (m) {
+              final bedtime = Duration(minutes: m.round());
+              return '${_twoDigits(bedtime.inHours)}:${_twoDigits(bedtime.inMinutes.remainder(60))}';
+            },
+            ink: ink,
+            muted: muted,
+          ),
           const SizedBox(height: AppSpacing.md),
-          _StatRow(label: AppStrings.todayAvgDuration, value: avgDuration, ink: ink, muted: muted),
+          _StatRow(
+            controller: _controller,
+            index: 1,
+            label: AppStrings.todayAvgDuration,
+            targetValue: avgDurationMinutes,
+            formatter: (m) => _formatHoursMinutes(Duration(minutes: m.round())),
+            ink: ink,
+            muted: muted,
+          ),
           const SizedBox(height: AppSpacing.md),
-          _StatRow(label: AppStrings.todayAvgAwakenings, value: avgAwakenings, ink: ink, muted: muted),
+          _StatRow(
+            controller: _controller,
+            index: 2,
+            label: AppStrings.todayAvgAwakenings,
+            targetValue: avgAwakenings,
+            formatter: (v) => v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(1),
+            ink: ink,
+            muted: muted,
+          ),
           const SizedBox(height: AppSpacing.xl),
           Divider(height: 1, thickness: 1, color: hairline),
           const SizedBox(height: AppSpacing.lg),
-          _FadeSlideIn(
-            delay: const Duration(milliseconds: 120),
+          AnimatedBuilder(
+            animation: _controller,
+            builder: (context, child) {
+              final t = _stage(_controller.value, _Entrance.tipStart, _Entrance.tipEnd, AppCurves.enter);
+              return Opacity(opacity: t, child: Transform.translate(offset: Offset(0, 8 * (1 - t)), child: child));
+            },
             child: HealthCardsSection(night: night, week: week),
           ),
         ],
@@ -433,10 +562,11 @@ class _HeaderRow extends StatelessWidget {
 /// sleep window as a solid bar, its awakenings as ticks inside that bar, and
 /// the two clock times at the bar's ends.
 class _NightBand extends StatelessWidget {
-  const _NightBand({required this.night, required this.segments});
+  const _NightBand({required this.night, required this.segments, required this.controller});
 
   final Night night;
   final List<NightSegment> segments;
+  final Animation<double> controller;
 
   static const _axisHours = 9;
   static const _hourOffsets = [0, 2, 4, 6, 8];
@@ -476,71 +606,93 @@ class _NightBand extends StatelessWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final width = constraints.maxWidth;
-        return SizedBox(
-          height: 60,
-          child: Stack(
-            children: [
-              for (var i = 0; i < _hourOffsets.length; i++)
-                Positioned(
-                  top: 0,
-                  left: (tickFractions[i] * width - 12).clamp(0.0, width - 24),
-                  width: 24,
-                  child: Text(
-                    _hourLabels[i],
-                    textAlign: TextAlign.center,
-                    maxLines: 1,
-                    overflow: TextOverflow.clip,
-                    style: TextStyle(
-                      fontFamily: AppFonts.body,
-                      fontSize: 11,
-                      color: muted,
-                      fontFeatures: const [FontFeature.tabularFigures()],
+        return AnimatedBuilder(
+          animation: controller,
+          builder: (context, _) {
+            final t = controller.value;
+            final axisOpacity = _stage(t, 0, _Entrance.axisFadeEnd, AppCurves.enter);
+            final barGrowT = _stage(t, 0, _Entrance.bandGrowEnd, AppCurves.counter);
+            final animatedEndFraction = startFraction + (endFraction - startFraction) * barGrowT;
+            final barSpan = endFraction - startFraction;
+            final awakeningProgress = awakeningFractions.asMap().entries.map((entry) {
+              final along = barSpan == 0 ? 0.0 : ((entry.value - startFraction) / barSpan).clamp(0.0, 1.0);
+              final passMs = along * _Entrance.bandGrowEnd;
+              final startMs = passMs + entry.key * _Entrance.awakeningStagger;
+              return _stage(t, startMs.round(), (startMs + _Entrance.awakeningDuration).round(), AppCurves.enter);
+            }).toList();
+
+            return SizedBox(
+              height: 60,
+              child: Stack(
+                children: [
+                  for (var i = 0; i < _hourOffsets.length; i++)
+                    Positioned(
+                      top: 0,
+                      left: (tickFractions[i] * width - 12).clamp(0.0, width - 24),
+                      width: 24,
+                      child: Opacity(
+                        opacity: axisOpacity,
+                        child: Text(
+                          _hourLabels[i],
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.clip,
+                          style: TextStyle(
+                            fontFamily: AppFonts.body,
+                            fontSize: 11,
+                            color: muted,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    ),
+                  Positioned(
+                    top: 22,
+                    left: 0,
+                    right: 0,
+                    height: 14,
+                    child: CustomPaint(
+                      painter: _NightBandPainter(
+                        startFraction: startFraction,
+                        endFraction: animatedEndFraction,
+                        awakeningFractions: awakeningFractions,
+                        awakeningProgress: awakeningProgress,
+                        tickFractions: tickFractions,
+                        axisColor: hairline,
+                        barColor: pine,
+                        awakeningColor: terracotta,
+                        axisOpacity: axisOpacity,
+                      ),
                     ),
                   ),
-                ),
-              Positioned(
-                top: 22,
-                left: 0,
-                right: 0,
-                height: 14,
-                child: CustomPaint(
-                  painter: _NightBandPainter(
-                    startFraction: startFraction,
-                    endFraction: endFraction,
-                    awakeningFractions: awakeningFractions,
-                    tickFractions: tickFractions,
-                    axisColor: hairline,
-                    barColor: pine,
-                    awakeningColor: terracotta,
+                  Positioned(
+                    top: 42,
+                    left: (startFraction * width - 20).clamp(0.0, width - 40),
+                    width: 40,
+                    child: Text(
+                      _formatTime(night.startUtc),
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.clip,
+                      style: timeLabelStyle,
+                    ),
                   ),
-                ),
+                  Positioned(
+                    top: 42,
+                    left: (endFraction * width - 20).clamp(0.0, width - 40),
+                    width: 40,
+                    child: Text(
+                      _formatTime(night.endUtc),
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.clip,
+                      style: timeLabelStyle,
+                    ),
+                  ),
+                ],
               ),
-              Positioned(
-                top: 42,
-                left: (startFraction * width - 20).clamp(0.0, width - 40),
-                width: 40,
-                child: Text(
-                  _formatTime(night.startUtc),
-                  textAlign: TextAlign.center,
-                  maxLines: 1,
-                  overflow: TextOverflow.clip,
-                  style: timeLabelStyle,
-                ),
-              ),
-              Positioned(
-                top: 42,
-                left: (endFraction * width - 20).clamp(0.0, width - 40),
-                width: 40,
-                child: Text(
-                  _formatTime(night.endUtc),
-                  textAlign: TextAlign.center,
-                  maxLines: 1,
-                  overflow: TextOverflow.clip,
-                  style: timeLabelStyle,
-                ),
-              ),
-            ],
-          ),
+            );
+          },
         );
       },
     );
@@ -552,25 +704,29 @@ class _NightBandPainter extends CustomPainter {
     required this.startFraction,
     required this.endFraction,
     required this.awakeningFractions,
+    required this.awakeningProgress,
     required this.tickFractions,
     required this.axisColor,
     required this.barColor,
     required this.awakeningColor,
+    required this.axisOpacity,
   });
 
   final double startFraction;
   final double endFraction;
   final List<double> awakeningFractions;
+  final List<double> awakeningProgress;
   final List<double> tickFractions;
   final Color axisColor;
   final Color barColor;
   final Color awakeningColor;
+  final double axisOpacity;
 
   @override
   void paint(Canvas canvas, Size size) {
     final axisY = size.height / 2;
     final axisPaint = Paint()
-      ..color = axisColor
+      ..color = axisColor.withValues(alpha: axisColor.a * axisOpacity)
       ..strokeWidth = 1;
     canvas.drawLine(Offset(0, axisY), Offset(size.width, axisY), axisPaint);
 
@@ -585,9 +741,12 @@ class _NightBandPainter extends CustomPainter {
     canvas.drawRect(barRect, barPaint);
 
     final awakeningPaint = Paint()..color = awakeningColor;
-    for (final fraction in awakeningFractions) {
-      final x = fraction * size.width;
-      canvas.drawRect(Rect.fromLTWH(x - 1, 0, 2, size.height), awakeningPaint);
+    for (var i = 0; i < awakeningFractions.length; i++) {
+      final x = awakeningFractions[i] * size.width;
+      final progress = awakeningProgress[i];
+      final rect = Rect.fromLTWH(x - 1, 0, 2, size.height);
+      final scaled = Rect.fromCenter(center: rect.center, width: rect.width * progress, height: rect.height * progress);
+      canvas.drawRect(scaled, awakeningPaint);
     }
   }
 
@@ -596,9 +755,11 @@ class _NightBandPainter extends CustomPainter {
       oldDelegate.startFraction != startFraction ||
       oldDelegate.endFraction != endFraction ||
       oldDelegate.awakeningFractions != awakeningFractions ||
+      oldDelegate.awakeningProgress != awakeningProgress ||
       oldDelegate.axisColor != axisColor ||
       oldDelegate.barColor != barColor ||
-      oldDelegate.awakeningColor != awakeningColor;
+      oldDelegate.awakeningColor != awakeningColor ||
+      oldDelegate.axisOpacity != axisOpacity;
 }
 
 class _NightOpenRow extends StatelessWidget {
@@ -637,28 +798,63 @@ class _NightOpenRow extends StatelessWidget {
   }
 }
 
+/// A stat row whose value counts up from 0 to [targetValue] (via [formatter])
+/// starting at [index]'s offset within the entrance sequence. A `null`
+/// [targetValue] renders the empty-week placeholder with no animation.
 class _StatRow extends StatelessWidget {
-  const _StatRow({required this.label, required this.value, required this.ink, required this.muted});
+  const _StatRow({
+    required this.controller,
+    required this.index,
+    required this.label,
+    required this.targetValue,
+    required this.formatter,
+    required this.ink,
+    required this.muted,
+  });
 
+  final Animation<double> controller;
+  final int index;
   final String label;
-  final String value;
+  final double? targetValue;
+  final String Function(double) formatter;
   final Color ink;
   final Color muted;
 
   @override
   Widget build(BuildContext context) {
+    final target = targetValue;
+    final valueText = target == null
+        ? Text(
+            '–',
+            style: TextStyle(
+              fontFamily: AppFonts.body,
+              fontWeight: FontWeight.w600,
+              fontSize: 20,
+              color: ink,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          )
+        : AnimatedBuilder(
+            animation: controller,
+            builder: (context, _) {
+              final startMs = _Entrance.statsStart + index * _Entrance.statStagger;
+              final t = _stage(controller.value, startMs, startMs + _Entrance.statDuration, AppCurves.counter);
+              return Text(
+                formatter(target * t),
+                style: TextStyle(
+                  fontFamily: AppFonts.body,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 20,
+                  color: ink,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              );
+            },
+          );
+
     return Row(
       children: [
-        Text(
-          value,
-          style: TextStyle(
-            fontFamily: AppFonts.body,
-            fontWeight: FontWeight.w600,
-            fontSize: 20,
-            color: ink,
-            fontFeatures: const [FontFeature.tabularFigures()],
-          ),
-        ),
+        valueText,
         const SizedBox(width: AppSpacing.md),
         Expanded(
           child: Text(
@@ -675,10 +871,11 @@ class _StatRow extends StatelessWidget {
 }
 
 class _WeekBars extends StatelessWidget {
-  const _WeekBars({required this.week, required this.ink});
+  const _WeekBars({required this.week, required this.ink, required this.controller});
 
   final List<Night> week;
   final Color ink;
+  final Animation<double> controller;
 
   static const _weekdayLabels = ['א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ש'];
 
@@ -715,6 +912,7 @@ class _WeekBars extends StatelessWidget {
             proportion: normalizeBarHeight(minutesByDay, i),
             isShortest: hasSpread && minutesByDay[i] != null && minutesByDay[i] == shortestMinutes,
             ink: ink,
+            controller: controller,
           ),
         ],
       ],
@@ -724,9 +922,9 @@ class _WeekBars extends StatelessWidget {
 
 /// A week-bar row whose bar grows from zero to [proportion] of the track
 /// width, anchored at the track's right edge (the axis, next to the weekday
-/// letter) and growing toward the left, after a stagger of 30ms per [index].
-/// Appears at full length instantly under reduced motion.
-class _WeekBarRow extends StatefulWidget {
+/// letter) and growing toward the left, staggered by [index] within the
+/// entrance sequence. Its value label fades in shortly after the bar starts.
+class _WeekBarRow extends StatelessWidget {
   const _WeekBarRow({
     required this.index,
     required this.weekdayLabel,
@@ -734,6 +932,7 @@ class _WeekBarRow extends StatefulWidget {
     required this.proportion,
     required this.isShortest,
     required this.ink,
+    required this.controller,
   });
 
   final int index;
@@ -742,26 +941,7 @@ class _WeekBarRow extends StatefulWidget {
   final double proportion;
   final bool isShortest;
   final Color ink;
-
-  @override
-  State<_WeekBarRow> createState() => _WeekBarRowState();
-}
-
-class _WeekBarRowState extends State<_WeekBarRow> {
-  bool _started = false;
-
-  @override
-  void initState() {
-    super.initState();
-    final delay = Duration(milliseconds: 30 * widget.index);
-    if (delay == Duration.zero) {
-      _started = true;
-    } else {
-      Future.delayed(delay, () {
-        if (mounted) setState(() => _started = true);
-      });
-    }
-  }
+  final Animation<double> controller;
 
   Widget _bar(double factor, Color color) {
     return Align(
@@ -776,12 +956,12 @@ class _WeekBarRowState extends State<_WeekBarRow> {
 
   @override
   Widget build(BuildContext context) {
-    final muted = widget.ink.withValues(alpha: 0.6);
-    final barColor =
-        widget.isShortest ? Theme.of(context).colorScheme.primary : Theme.of(context).colorScheme.secondary;
-    final reduced = reduceMotion(context);
-    final target = widget.proportion.clamp(0.0, 1.0);
-    final value = widget.night == null ? '–' : _formatHoursMinutes(widget.night!.duration);
+    final muted = ink.withValues(alpha: 0.6);
+    final barColor = isShortest ? Theme.of(context).colorScheme.primary : Theme.of(context).colorScheme.secondary;
+    final target = proportion.clamp(0.0, 1.0);
+    final value = night == null ? '–' : _formatHoursMinutes(night!.duration);
+    final barStart = _Entrance.weekBarsStart + index * _Entrance.weekBarStagger;
+    final labelStart = barStart + _Entrance.weekLabelDelay;
 
     return SizedBox(
       height: 22,
@@ -790,39 +970,68 @@ class _WeekBarRowState extends State<_WeekBarRow> {
           SizedBox(
             width: 20,
             child: Text(
-              widget.weekdayLabel,
+              weekdayLabel,
               textAlign: TextAlign.center,
               maxLines: 1,
               overflow: TextOverflow.clip,
-              style: TextStyle(fontFamily: AppFonts.body, fontSize: 14, color: widget.ink),
+              style: TextStyle(fontFamily: AppFonts.body, fontSize: 14, color: ink),
             ),
           ),
           Expanded(
-            child: widget.night == null
+            child: night == null
                 ? const SizedBox.shrink()
-                : reduced
-                    ? _bar(target, barColor)
-                    : TweenAnimationBuilder<double>(
-                        tween: Tween(begin: 0, end: _started ? target : 0),
-                        duration: AppDurations.slow,
-                        curve: AppCurves.enter,
-                        builder: (context, factor, _) => _bar(factor, barColor),
-                      ),
+                : AnimatedBuilder(
+                    animation: controller,
+                    builder: (context, _) {
+                      final barT = _stage(
+                        controller.value,
+                        barStart,
+                        barStart + _Entrance.weekBarDuration,
+                        AppCurves.enter,
+                      );
+                      return _bar(target * barT, barColor);
+                    },
+                  ),
           ),
           SizedBox(
             width: 48,
-            child: Text(
-              value,
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              overflow: TextOverflow.clip,
-              style: TextStyle(
-                fontFamily: AppFonts.body,
-                fontSize: 14,
-                color: muted,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
+            child: night == null
+                ? Text(
+                    value,
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    overflow: TextOverflow.clip,
+                    style: TextStyle(
+                      fontFamily: AppFonts.body,
+                      fontSize: 14,
+                      color: muted,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  )
+                : AnimatedBuilder(
+                    animation: controller,
+                    builder: (context, child) {
+                      final labelT = _stage(
+                        controller.value,
+                        labelStart,
+                        labelStart + _Entrance.weekLabelDuration,
+                        AppCurves.enter,
+                      );
+                      return Opacity(opacity: labelT, child: child);
+                    },
+                    child: Text(
+                      value,
+                      textAlign: TextAlign.center,
+                      maxLines: 1,
+                      overflow: TextOverflow.clip,
+                      style: TextStyle(
+                        fontFamily: AppFonts.body,
+                        fontSize: 14,
+                        color: muted,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                  ),
           ),
         ],
       ),
