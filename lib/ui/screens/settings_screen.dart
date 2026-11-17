@@ -531,10 +531,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                           height: 20,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : Switch(
-                          value: _healthWriteEnabled,
-                          onChanged: _setHealthWriteEnabled,
-                        ),
+                      : thinSwitch(context, value: _healthWriteEnabled, onChanged: _setHealthWriteEnabled),
                 ),
               ],
             ),
@@ -547,7 +544,8 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                   subtitle: _eveningEnabled
                       ? _eveningTimeLabel
                       : _eveningDenialReason,
-                  trailing: Switch(
+                  trailing: thinSwitch(
+                    context,
                     value: _eveningEnabled,
                     onChanged: _planner == null ? null : _setEveningEnabled,
                   ),
@@ -555,7 +553,8 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                 _SettingsRow(
                   label: AppStrings.settingsMorningReminder,
                   subtitle: AppStrings.settingsMorningTimeLabel,
-                  trailing: Switch(
+                  trailing: thinSwitch(
+                    context,
                     value: _morningEnabled,
                     onChanged: _planner == null
                         ? null
@@ -625,21 +624,33 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
               ],
             ),
             const SizedBox(height: AppSpacing.xxl),
-            Text(AppStrings.settingsPrivacySection, style: Theme.of(context).textTheme.titleMedium),
+            Text(
+              AppStrings.settingsPrivacySection,
+              style: TextStyle(
+                fontFamily: AppFonts.body,
+                fontWeight: FontWeight.w500,
+                fontSize: 13,
+                color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
+              ),
+            ),
             const SizedBox(height: AppSpacing.sm),
             Text(
               AppStrings.settingsPrivacyBody,
-              style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                    color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.7),
-                  ),
+              style: TextStyle(
+                fontFamily: AppFonts.body,
+                fontSize: 15,
+                color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.7),
+              ),
             ),
             const SizedBox(height: AppSpacing.xxl),
             Center(
               child: Text(
                 '${AppStrings.settingsAbout} $_appVersion',
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                      color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.5),
-                    ),
+                style: TextStyle(
+                  fontFamily: AppFonts.body,
+                  fontSize: 13,
+                  color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.5),
+                ),
               ),
             ),
           ],
@@ -657,28 +668,23 @@ class _SettingsSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cardBorder =
+    final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6);
+    final hairline =
         Theme.of(context).brightness == Brightness.dark ? AppColorsDark.cardBorder : AppColorsLight.cardBorder;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(title, style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: AppSpacing.sm),
-        Container(
-          decoration: BoxDecoration(
-            border: Border.all(color: cardBorder, width: 1),
-            borderRadius: BorderRadius.circular(AppRadii.card),
-          ),
-          child: Column(
-            children: [
-              for (var i = 0; i < children.length; i++) ...[
-                if (i > 0) Divider(height: 1, thickness: 1, color: cardBorder),
-                children[i],
-              ],
-            ],
-          ),
+        Text(
+          title,
+          style: TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w500, fontSize: 13, color: muted),
         ),
+        const SizedBox(height: AppSpacing.sm),
+        Divider(height: 1, thickness: 1, color: hairline),
+        for (final child in children) ...[
+          child,
+          Divider(height: 1, thickness: 1, color: hairline),
+        ],
       ],
     );
   }
@@ -727,7 +733,7 @@ class SensorCorroborationRow extends StatelessWidget {
               height: 20,
               child: CircularProgressIndicator(strokeWidth: 2),
             )
-          : Switch(value: enabled, onChanged: onChanged),
+          : thinSwitch(context, value: enabled, onChanged: onChanged),
     );
   }
 }
@@ -751,6 +757,8 @@ class _SettingsRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final ink = Theme.of(context).colorScheme.onSurface;
+    final muted = ink.withValues(alpha: 0.6);
     final row = InkWell(
       onTap: onTap,
       child: Padding(
@@ -761,14 +769,12 @@ class _SettingsRow extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(label, style: Theme.of(context).textTheme.bodyLarge),
+                  Text(label, style: TextStyle(fontFamily: AppFonts.body, fontSize: 15, color: ink)),
                   if (subtitle != null) ...[
                     const SizedBox(height: AppSpacing.xs),
                     Text(
                       subtitle!,
-                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                            color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
-                          ),
+                      style: TextStyle(fontFamily: AppFonts.body, fontSize: 13, color: muted),
                     ),
                   ],
                   if (actionLabel != null)
@@ -790,4 +796,30 @@ class _SettingsRow extends StatelessWidget {
     );
     return onTap == null ? row : PressScale(child: row);
   }
+}
+
+/// A [Switch] styled with a 2px drawn track outline instead of the default
+/// Material filled track, matching the rest of the screen's hairline
+/// styling. Stays a real [Switch] (not a bespoke widget) so it keeps the
+/// platform's built-in tap handling, press feedback, and semantics.
+Widget thinSwitch(BuildContext context, {required bool value, required ValueChanged<bool>? onChanged}) {
+  final hairline =
+      Theme.of(context).brightness == Brightness.dark ? AppColorsDark.cardBorder : AppColorsLight.cardBorder;
+  final accent = Theme.of(context).colorScheme.secondary;
+  final ink = Theme.of(context).colorScheme.onSurface;
+
+  Color resolve(Set<WidgetState> states, Color onColor, Color offColor) {
+    final color = states.contains(WidgetState.selected) ? onColor : offColor;
+    return states.contains(WidgetState.disabled) ? color.withValues(alpha: 0.4) : color;
+  }
+
+  return Switch(
+    value: value,
+    onChanged: onChanged,
+    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+    trackColor: const WidgetStatePropertyAll(Colors.transparent),
+    trackOutlineColor: WidgetStateProperty.resolveWith((states) => resolve(states, accent, hairline)),
+    trackOutlineWidth: const WidgetStatePropertyAll(2),
+    thumbColor: WidgetStateProperty.resolveWith((states) => resolve(states, accent, ink.withValues(alpha: 0.5))),
+  );
 }
