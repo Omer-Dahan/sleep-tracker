@@ -19,7 +19,7 @@ class AppStrings {
   static const todayBedtime = 'שעת שכיבה';
   static const todayWakeTime = 'שעת יקיצה';
   static const todayAwakenings = 'יקיצות';
-  static const todayLastNightTitle = 'פתח את הלילה';
+  static const todayLastNightTitle = 'הלילה האחרון';
   static const todayDragHint = 'גרור את הקצוות כדי לתקן';
   static const todaySegmentOne = 'קטע שינה אחד';
   static const todayCorrected = 'תוקן ידנית';

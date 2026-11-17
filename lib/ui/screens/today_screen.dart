@@ -1,10 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:flutter_local_notifications/flutter_local_notifications.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../app.dart';
 import '../../core/health_card_selection.dart';
-import '../../core/reminder_planner.dart';
 import '../../core/scan_clock.dart';
 import '../../core/usage_source.dart';
 import '../../data/demo_seed.dart';
@@ -14,6 +11,7 @@ import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import '../widgets/health_cards_section.dart';
 import '../widgets/press_scale.dart';
+import 'timeline_layout.dart';
 
 class TodayScreen extends StatefulWidget {
   const TodayScreen({super.key, required this.repository, required this.usageSource, this.onOpenSettings});
@@ -31,21 +29,11 @@ class _TodayScreenState extends State<TodayScreen> {
   List<Night> _week = const [];
   List<NightSegment> _segments = const [];
   bool _loading = true;
-  bool _reminderEnabled = false;
-  String? _reminderTimeLabel;
-  bool _sensorCorroborationEnabled = false;
 
   @override
   void initState() {
     super.initState();
     _load();
-    _loadReminderStatus();
-    _loadSensorCorroborationStatus();
-  }
-
-  Future<void> _loadSensorCorroborationStatus() async {
-    final enabled = await widget.repository.isSensorCorroborationEnabled();
-    if (mounted) setState(() => _sensorCorroborationEnabled = enabled);
   }
 
   Future<void> _load() async {
@@ -63,41 +51,9 @@ class _TodayScreenState extends State<TodayScreen> {
     }
   }
 
-  Future<void> _loadReminderStatus() async {
-    final prefs = await SharedPreferences.getInstance();
-    final notifications = FlutterLocalNotificationsPlugin();
-    final planner = ReminderPlanner(
-      nightRepository: widget.repository,
-      notifications: notifications,
-      prefs: prefs,
-    );
-    final enabled = planner.eveningEnabled;
-    final timeLabel = enabled ? await planner.eveningReminderTimeLabel() : null;
-    if (mounted) {
-      setState(() {
-        _reminderEnabled = enabled;
-        _reminderTimeLabel = timeLabel;
-      });
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text(AppStrings.todayTitle),
-        actions: kSeedDemo
-            ? [
-                const Padding(
-                  padding: EdgeInsets.only(left: AppSpacing.lg),
-                  child: Chip(
-                    label: Text('נתוני הדגמה'),
-                    visualDensity: VisualDensity.compact,
-                  ),
-                ),
-              ]
-            : null,
-      ),
       body: SafeArea(
         child: _loading
             ? const Center(child: CircularProgressIndicator())
@@ -112,10 +68,6 @@ class _TodayScreenState extends State<TodayScreen> {
                     week: _week,
                     segments: _segments,
                     repository: widget.repository,
-                    reminderEnabled: _reminderEnabled,
-                    reminderTimeLabel: _reminderTimeLabel,
-                    onOpenSettings: widget.onOpenSettings,
-                    sensorCorroborationEnabled: _sensorCorroborationEnabled,
                   ),
       ),
     );
@@ -241,17 +193,13 @@ String _awakeningsLabel(int count) {
   return count == 1 ? 'התעוררות אחת' : '$count התעוררויות';
 }
 
-String _segmentsLabel(int count) {
-  return count <= 1 ? AppStrings.todaySegmentOne : '$count קטעי שינה';
-}
-
 /// Maps night [index]'s sleep duration (in minutes, within [minutesByDay])
-/// onto a 0..1 bar-height proportion, scaled between the week's shortest and
+/// onto a 0..1 bar-length proportion, scaled between the week's shortest and
 /// longest night. [floor] is the minimum proportion a present night draws,
 /// so the shortest night in a week with real spread still shows a visible
 /// bar. A missing night (`null`) draws nothing, and a week with no spread at
 /// all (a single night, or every present night the same length) draws every
-/// present night at full height, since there is nothing to contrast.
+/// present night at full length, since there is nothing to contrast.
 double normalizeBarHeight(List<int?> minutesByDay, int index, {double floor = 0.25}) {
   final minutes = minutesByDay[index];
   if (minutes == null) return 0.0;
@@ -279,81 +227,155 @@ String averageBedtimeLabel(List<Night> week) {
   return '${_twoDigits(bedtime.inHours)}:${_twoDigits(bedtime.inMinutes.remainder(60))}';
 }
 
+/// Where a night's sensor-corroboration numbers (as stored on [Night] by
+/// [NightRepository.applyCorroboration]) land for the hero line's status
+/// word: a night never checked, or checked but with too little overlap and
+/// too low confidence to call either way, reads the same as "no data" so the
+/// line never claims more than it knows.
+enum _CorroborationStatus { supported, conflict, noData }
+
+_CorroborationStatus _corroborationStatusOf(Night night) {
+  if (night.sensorSupported == true) return _CorroborationStatus.supported;
+  if (night.sensorConflict == true) return _CorroborationStatus.conflict;
+  return _CorroborationStatus.noData;
+}
+
+/// Hebrew weekday names, indexed by `now.weekday - 1` (Monday = index 0).
+const _headerWeekdayNames = ['שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת', 'ראשון'];
+
+const _headerMonthNames = [
+  'ינואר',
+  'פברואר',
+  'מרץ',
+  'אפריל',
+  'מאי',
+  'יוני',
+  'יולי',
+  'אוגוסט',
+  'ספטמבר',
+  'אוקטובר',
+  'נובמבר',
+  'דצמבר',
+];
+
+/// Midpoints of the recorded gaps between consecutive sleep [segments],
+/// clipped to [night]'s own window, used to mark awakenings on the night
+/// band. Derived from the same stored segments as [Night.awakenings] itself,
+/// so the marks and the hero line's count can never disagree.
+List<DateTime> _awakeningMarksFor(Night night, List<NightSegment> segments) {
+  if (night.awakenings == 0) return const [];
+  final sorted = [...segments]..sort((a, b) => a.startUtc.compareTo(b.startUtc));
+  final marks = <DateTime>[];
+  for (var i = 0; i < sorted.length - 1; i++) {
+    final gapStart = sorted[i].endUtc;
+    final gapEnd = sorted[i + 1].startUtc;
+    if (gapStart.isBefore(gapEnd)) {
+      marks.add(gapStart.add(gapEnd.difference(gapStart) ~/ 2));
+    }
+  }
+  return marks.take(night.awakenings).toList();
+}
+
 class _TodayContent extends StatelessWidget {
   const _TodayContent({
     required this.night,
     required this.week,
     required this.segments,
     required this.repository,
-    required this.reminderEnabled,
-    required this.reminderTimeLabel,
-    required this.onOpenSettings,
-    required this.sensorCorroborationEnabled,
   });
 
   final Night night;
   final List<Night> week;
   final List<NightSegment> segments;
   final NightRepository repository;
-  final bool reminderEnabled;
-  final String? reminderTimeLabel;
-  final VoidCallback? onOpenSettings;
-  final bool sensorCorroborationEnabled;
 
   @override
   Widget build(BuildContext context) {
+    final textTheme = Theme.of(context).textTheme;
+    final ink = Theme.of(context).colorScheme.onSurface;
+    final muted = ink.withValues(alpha: 0.6);
+    final hairline =
+        Theme.of(context).brightness == Brightness.dark ? AppColorsDark.cardBorder : AppColorsLight.cardBorder;
+
     final duration = night.duration;
+    final statusLabel = switch (_corroborationStatusOf(night)) {
+      _CorroborationStatus.supported => AppStrings.todaySensorSupported,
+      _CorroborationStatus.conflict => AppStrings.todaySensorConflict,
+      _CorroborationStatus.noData => AppStrings.todaySensorNoData,
+    };
     final summaryLine =
-        '${_formatTime(night.startUtc)} עד ${_formatTime(night.endUtc)} · ${_awakeningsLabel(night.awakenings)}';
+        '${_formatTime(night.startUtc)} עד ${_formatTime(night.endUtc)} · ${_awakeningsLabel(night.awakenings)} · $statusLabel';
+
+    var avgDuration = '–';
+    var avgAwakenings = '–';
+    if (week.isNotEmpty) {
+      final durationMinutes = week.map((n) => n.duration.inMinutes).reduce((a, b) => a + b) / week.length;
+      avgDuration = _formatHoursMinutes(Duration(minutes: durationMinutes.round()));
+
+      final awakenings = week.map((n) => n.awakenings).reduce((a, b) => a + b) / week.length;
+      avgAwakenings =
+          awakenings == awakenings.roundToDouble() ? awakenings.toStringAsFixed(0) : awakenings.toStringAsFixed(1);
+    }
 
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(AppSpacing.xl),
+      padding: const EdgeInsets.fromLTRB(AppSpacing.xl, AppSpacing.lg, AppSpacing.xl, AppSpacing.xxl),
       child: Column(
-        crossAxisAlignment: CrossAxisAlignment.center,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(AppStrings.todaySleepDuration, style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: AppSpacing.sm),
+          _HeaderRow(now: DateTime.now()),
+          const SizedBox(height: AppSpacing.xxl),
+          _NightBand(night: night, segments: segments),
+          const SizedBox(height: AppSpacing.xl),
+          Text(
+            AppStrings.todaySleepDuration,
+            textAlign: TextAlign.center,
+            style: TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w500, fontSize: 13, color: muted),
+          ),
+          const SizedBox(height: AppSpacing.xs),
           TweenAnimationBuilder<double>(
             tween: Tween(begin: 0, end: duration.inMinutes.toDouble()),
             duration: reduceMotion(context) ? Duration.zero : AppDurations.counter,
             curve: AppCurves.counter,
             builder: (context, minutes, _) => Text(
               _formatHoursMinutes(Duration(minutes: minutes.round())),
-              style: Theme.of(context).textTheme.displayLarge?.copyWith(
-                    fontSize: 60,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-            ),
-          ),
-          const SizedBox(height: AppSpacing.sm),
-          Text(summaryLine, style: Theme.of(context).textTheme.bodyLarge),
-          const SizedBox(height: AppSpacing.xxl),
-          _WeekStrip(nights: week),
-          const SizedBox(height: AppSpacing.xxl),
-          _FadeSlideIn(
-            delay: Duration.zero,
-            child: _NightOpenRow(
-              night: night,
-              segments: segments,
-              repository: repository,
-              sensorCorroborationEnabled: sensorCorroborationEnabled,
+              textAlign: TextAlign.center,
+              style: textTheme.displayLarge?.copyWith(
+                fontSize: 64,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
             ),
           ),
           const SizedBox(height: AppSpacing.sm),
           Text(
-            AppStrings.todayDragHint,
-            style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
-                ),
+            summaryLine,
+            textAlign: TextAlign.center,
+            style: TextStyle(fontFamily: AppFonts.body, fontSize: 15, color: muted),
           ),
-          const SizedBox(height: AppSpacing.xxl),
-          _WeekSummaryCard(
-            week: week,
-            reminderEnabled: reminderEnabled,
-            reminderTimeLabel: reminderTimeLabel,
-            onOpenSettings: onOpenSettings,
+          const SizedBox(height: AppSpacing.xl),
+          Divider(height: 1, thickness: 1, color: hairline),
+          _FadeSlideIn(
+            delay: Duration.zero,
+            child: _NightOpenRow(night: night, repository: repository),
           ),
-          const SizedBox(height: AppSpacing.xxl),
+          Padding(
+            padding: const EdgeInsets.only(bottom: AppSpacing.lg),
+            child: Text(
+              AppStrings.todayDragHint,
+              style: TextStyle(fontFamily: AppFonts.body, fontSize: 12, color: muted),
+            ),
+          ),
+          _WeekBars(week: week, ink: ink),
+          const SizedBox(height: AppSpacing.xl),
+          Divider(height: 1, thickness: 1, color: hairline),
+          const SizedBox(height: AppSpacing.lg),
+          _StatRow(label: AppStrings.todayAvgBedtime, value: averageBedtimeLabel(week), ink: ink, muted: muted),
+          const SizedBox(height: AppSpacing.md),
+          _StatRow(label: AppStrings.todayAvgDuration, value: avgDuration, ink: ink, muted: muted),
+          const SizedBox(height: AppSpacing.md),
+          _StatRow(label: AppStrings.todayAvgAwakenings, value: avgAwakenings, ink: ink, muted: muted),
+          const SizedBox(height: AppSpacing.xl),
+          Divider(height: 1, thickness: 1, color: hairline),
+          const SizedBox(height: AppSpacing.lg),
           _FadeSlideIn(
             delay: const Duration(milliseconds: 120),
             child: HealthCardsSection(night: night, week: week),
@@ -364,61 +386,245 @@ class _TodayContent extends StatelessWidget {
   }
 }
 
-class _NightOpenRow extends StatelessWidget {
-  const _NightOpenRow({
-    required this.night,
-    required this.segments,
-    required this.repository,
-    required this.sensorCorroborationEnabled,
-  });
+/// The screen's header: the wordmark on the right, today's Hebrew date on
+/// the left.
+class _HeaderRow extends StatelessWidget {
+  const _HeaderRow({required this.now});
 
-  final Night night;
-  final List<NightSegment> segments;
-  final NightRepository repository;
-  final bool sensorCorroborationEnabled;
+  final DateTime now;
+
+  String get _dateLabel =>
+      'יום ${_headerWeekdayNames[now.weekday - 1]}, ${now.day} ב${_headerMonthNames[now.month - 1]}';
 
   @override
   Widget build(BuildContext context) {
-    final cardBorder = Theme.of(context).brightness == Brightness.dark
-        ? AppColorsDark.cardBorder
-        : AppColorsLight.cardBorder;
+    final ink = Theme.of(context).colorScheme.onSurface;
+    final muted = ink.withValues(alpha: 0.6);
+    return SizedBox(
+      height: 32,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Text(
+            AppStrings.appName,
+            style: TextStyle(fontFamily: AppFonts.heading, fontWeight: FontWeight.w700, fontSize: 20, color: ink),
+          ),
+          if (kSeedDemo)
+            const Padding(
+              padding: EdgeInsets.only(right: AppSpacing.sm),
+              child: Chip(label: Text('נתוני הדגמה'), visualDensity: VisualDensity.compact),
+            ),
+          Expanded(
+            child: Text(
+              _dateLabel,
+              textAlign: TextAlign.left,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontFamily: AppFonts.body, fontSize: 14, color: muted),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// The night band: a fixed 22:00-to-07:00 axis with hour ticks, the night's
+/// sleep window as a solid bar, its awakenings as ticks inside that bar, and
+/// the two clock times at the bar's ends.
+class _NightBand extends StatelessWidget {
+  const _NightBand({required this.night, required this.segments});
+
+  final Night night;
+  final List<NightSegment> segments;
+
+  static const _axisHours = 9;
+  static const _hourOffsets = [0, 2, 4, 6, 8];
+  static const _hourLabels = ['22', '00', '02', '04', '06'];
+
+  DateTime get _axisStart {
+    final local = night.startUtc.toLocal();
+    final eveningDate = local.hour < 12
+        ? DateTime(local.year, local.month, local.day).subtract(const Duration(days: 1))
+        : DateTime(local.year, local.month, local.day);
+    return eveningDate.add(const Duration(hours: 22));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6);
+    final hairline =
+        Theme.of(context).brightness == Brightness.dark ? AppColorsDark.cardBorder : AppColorsLight.cardBorder;
+    final pine = Theme.of(context).colorScheme.secondary;
+    final terracotta = Theme.of(context).colorScheme.primary;
+
+    final axisStart = _axisStart;
+    final axisEnd = axisStart.add(const Duration(hours: _axisHours));
+    final startFraction = fractionOfTime(night.startUtc, axisStart, axisEnd);
+    final endFraction = fractionOfTime(night.endUtc, axisStart, axisEnd);
+    final awakeningFractions =
+        _awakeningMarksFor(night, segments).map((t) => fractionOfTime(t, axisStart, axisEnd)).toList();
+    final tickFractions = _hourOffsets.map((h) => h / _axisHours).toList();
+
+    final timeLabelStyle = TextStyle(
+      fontFamily: AppFonts.body,
+      fontSize: 12,
+      color: muted,
+      fontFeatures: const [FontFeature.tabularFigures()],
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth;
+        return SizedBox(
+          height: 60,
+          child: Stack(
+            children: [
+              for (var i = 0; i < _hourOffsets.length; i++)
+                Positioned(
+                  top: 0,
+                  left: (tickFractions[i] * width - 12).clamp(0.0, width - 24),
+                  width: 24,
+                  child: Text(
+                    _hourLabels[i],
+                    textAlign: TextAlign.center,
+                    maxLines: 1,
+                    overflow: TextOverflow.clip,
+                    style: TextStyle(
+                      fontFamily: AppFonts.body,
+                      fontSize: 11,
+                      color: muted,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+              Positioned(
+                top: 22,
+                left: 0,
+                right: 0,
+                height: 14,
+                child: CustomPaint(
+                  painter: _NightBandPainter(
+                    startFraction: startFraction,
+                    endFraction: endFraction,
+                    awakeningFractions: awakeningFractions,
+                    tickFractions: tickFractions,
+                    axisColor: hairline,
+                    barColor: pine,
+                    awakeningColor: terracotta,
+                  ),
+                ),
+              ),
+              Positioned(
+                top: 42,
+                left: (startFraction * width - 20).clamp(0.0, width - 40),
+                width: 40,
+                child: Text(
+                  _formatTime(night.startUtc),
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.clip,
+                  style: timeLabelStyle,
+                ),
+              ),
+              Positioned(
+                top: 42,
+                left: (endFraction * width - 20).clamp(0.0, width - 40),
+                width: 40,
+                child: Text(
+                  _formatTime(night.endUtc),
+                  textAlign: TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.clip,
+                  style: timeLabelStyle,
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _NightBandPainter extends CustomPainter {
+  _NightBandPainter({
+    required this.startFraction,
+    required this.endFraction,
+    required this.awakeningFractions,
+    required this.tickFractions,
+    required this.axisColor,
+    required this.barColor,
+    required this.awakeningColor,
+  });
+
+  final double startFraction;
+  final double endFraction;
+  final List<double> awakeningFractions;
+  final List<double> tickFractions;
+  final Color axisColor;
+  final Color barColor;
+  final Color awakeningColor;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final axisY = size.height / 2;
+    final axisPaint = Paint()
+      ..color = axisColor
+      ..strokeWidth = 1;
+    canvas.drawLine(Offset(0, axisY), Offset(size.width, axisY), axisPaint);
+
+    const tickHalfHeight = 3.0;
+    for (final fraction in tickFractions) {
+      final x = fraction * size.width;
+      canvas.drawLine(Offset(x, axisY - tickHalfHeight), Offset(x, axisY + tickHalfHeight), axisPaint);
+    }
+
+    final barPaint = Paint()..color = barColor;
+    final barRect = Rect.fromLTRB(startFraction * size.width, 0, endFraction * size.width, size.height);
+    canvas.drawRect(barRect, barPaint);
+
+    final awakeningPaint = Paint()..color = awakeningColor;
+    for (final fraction in awakeningFractions) {
+      final x = fraction * size.width;
+      canvas.drawRect(Rect.fromLTWH(x - 1, 0, 2, size.height), awakeningPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _NightBandPainter oldDelegate) =>
+      oldDelegate.startFraction != startFraction ||
+      oldDelegate.endFraction != endFraction ||
+      oldDelegate.awakeningFractions != awakeningFractions ||
+      oldDelegate.axisColor != axisColor ||
+      oldDelegate.barColor != barColor ||
+      oldDelegate.awakeningColor != awakeningColor;
+}
+
+class _NightOpenRow extends StatelessWidget {
+  const _NightOpenRow({required this.night, required this.repository});
+
+  final Night night;
+  final NightRepository repository;
+
+  @override
+  Widget build(BuildContext context) {
     final textTheme = Theme.of(context).textTheme;
     final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6);
-    final subtitle = night.corrected
-        ? '${_segmentsLabel(segments.length)} · ${AppStrings.todayCorrected}'
-        : _segmentsLabel(segments.length);
 
     return PressScale(
       child: InkWell(
-        borderRadius: BorderRadius.circular(AppRadii.card),
         onTap: () {
           Navigator.of(context).push(
             nightScreenRoute(context, night: night, repository: repository),
           );
         },
-        child: Container(
-          width: double.infinity,
-          padding: const EdgeInsets.all(AppSpacing.lg),
-          decoration: BoxDecoration(
-            border: Border.all(color: cardBorder, width: 1),
-            borderRadius: BorderRadius.circular(AppRadii.card),
-          ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
           child: Row(
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(AppStrings.todayLastNightTitle, style: textTheme.titleMedium),
-                    const SizedBox(height: AppSpacing.xs),
-                    Text(subtitle, style: textTheme.bodyMedium?.copyWith(color: muted)),
-                    if (sensorCorroborationEnabled) ...[
-                      const SizedBox(height: AppSpacing.sm),
-                      _CorroborationBadge(night: night),
-                    ],
-                  ],
-                ),
-              ),
+              Expanded(child: Text(AppStrings.todayLastNightTitle, style: textTheme.bodyLarge)),
+              const SizedBox(width: AppSpacing.sm),
               Directionality(
                 textDirection: TextDirection.ltr,
                 child: Icon(Icons.chevron_left, color: muted),
@@ -431,284 +637,195 @@ class _NightOpenRow extends StatelessWidget {
   }
 }
 
-/// Where a night's sensor-corroboration numbers (as stored on [Night] by
-/// [NightRepository.applyCorroboration]) land for badge purposes: a night
-/// never checked, or checked but with too little overlap and too low
-/// confidence to call either way, reads the same as "no data" so the badge
-/// never claims more than it knows.
-enum _CorroborationStatus { supported, conflict, noData }
-
-_CorroborationStatus _corroborationStatusOf(Night night) {
-  if (night.sensorSupported == true) return _CorroborationStatus.supported;
-  if (night.sensorConflict == true) return _CorroborationStatus.conflict;
-  return _CorroborationStatus.noData;
-}
-
-/// Small badge on the tonight card showing whether sensor data backs up,
-/// contradicts, or simply doesn't cover this night. Tapping it opens a sheet
-/// with both the usage-derived duration and the sensor-derived number behind
-/// the badge.
-class _CorroborationBadge extends StatelessWidget {
-  const _CorroborationBadge({required this.night});
-
-  final Night night;
-
-  @override
-  Widget build(BuildContext context) {
-    final status = _corroborationStatusOf(night);
-    final colorScheme = Theme.of(context).colorScheme;
-    final (label, icon, color) = switch (status) {
-      _CorroborationStatus.supported => (
-          AppStrings.todaySensorSupported,
-          Icons.verified_outlined,
-          colorScheme.secondary,
-        ),
-      _CorroborationStatus.conflict => (
-          AppStrings.todaySensorConflict,
-          Icons.error_outline,
-          colorScheme.error,
-        ),
-      _CorroborationStatus.noData => (
-          AppStrings.todaySensorNoData,
-          Icons.help_outline,
-          colorScheme.onSurface.withValues(alpha: 0.6),
-        ),
-    };
-
-    return PressScale(
-      child: InkWell(
-        borderRadius: BorderRadius.circular(AppRadii.card),
-        onTap: () => _showCorroborationSheet(context, night, status),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm, vertical: AppSpacing.xs),
-          decoration: BoxDecoration(
-            border: Border.all(color: color.withValues(alpha: 0.4)),
-            borderRadius: BorderRadius.circular(AppRadii.card),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, size: 14, color: color),
-              const SizedBox(width: AppSpacing.xs),
-              Text(label, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: color)),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-void _showCorroborationSheet(BuildContext context, Night night, _CorroborationStatus status) {
-  final confidencePercent =
-      night.sensorConfidence == null ? null : (night.sensorConfidence! * 100).round();
-  final explanation = switch (status) {
-    _CorroborationStatus.supported => AppStrings.todaySensorSheetSupported,
-    _CorroborationStatus.conflict => AppStrings.todaySensorSheetConflict,
-    _CorroborationStatus.noData => AppStrings.todaySensorSheetNoData,
-  };
-
-  showModalBottomSheet<void>(
-    context: context,
-    showDragHandle: true,
-    builder: (sheetContext) {
-      final muted = Theme.of(sheetContext).colorScheme.onSurface.withValues(alpha: 0.6);
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(AppSpacing.xl, AppSpacing.sm, AppSpacing.xl, AppSpacing.xxl),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(AppStrings.todaySensorSheetTitle, style: Theme.of(sheetContext).textTheme.titleMedium),
-            const SizedBox(height: AppSpacing.md),
-            Text(explanation, style: Theme.of(sheetContext).textTheme.bodyMedium),
-            const SizedBox(height: AppSpacing.lg),
-            Text(
-              '${AppStrings.todaySensorSheetUsageDuration} ${_formatHoursMinutes(night.duration)}',
-              style: Theme.of(sheetContext).textTheme.bodyMedium?.copyWith(color: muted),
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            Text(
-              confidencePercent == null
-                  ? '${AppStrings.todaySensorSheetSensorMatch} –'
-                  : '${AppStrings.todaySensorSheetSensorMatch} $confidencePercent%',
-              style: Theme.of(sheetContext).textTheme.bodyMedium?.copyWith(color: muted),
-            ),
-          ],
-        ),
-      );
-    },
-  );
-}
-
-class _WeekSummaryCard extends StatelessWidget {
-  const _WeekSummaryCard({
-    required this.week,
-    required this.reminderEnabled,
-    required this.reminderTimeLabel,
-    required this.onOpenSettings,
-  });
-
-  final List<Night> week;
-  final bool reminderEnabled;
-  final String? reminderTimeLabel;
-  final VoidCallback? onOpenSettings;
-
-  @override
-  Widget build(BuildContext context) {
-    final cardBorder = Theme.of(context).brightness == Brightness.dark
-        ? AppColorsDark.cardBorder
-        : AppColorsLight.cardBorder;
-    final textTheme = Theme.of(context).textTheme;
-    final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6);
-
-    final avgBedtime = averageBedtimeLabel(week);
-    String avgDuration = '–';
-    String avgAwakenings = '–';
-    if (week.isNotEmpty) {
-      final durationMinutes =
-          week.map((n) => n.duration.inMinutes).reduce((a, b) => a + b) / week.length;
-      avgDuration = _formatHoursMinutes(Duration(minutes: durationMinutes.round()));
-
-      final awakenings = week.map((n) => n.awakenings).reduce((a, b) => a + b) / week.length;
-      avgAwakenings = awakenings == awakenings.roundToDouble()
-          ? awakenings.toStringAsFixed(0)
-          : awakenings.toStringAsFixed(1);
-    }
-
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(AppSpacing.lg),
-      decoration: BoxDecoration(
-        border: Border.all(color: cardBorder, width: 1),
-        borderRadius: BorderRadius.circular(AppRadii.card),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(AppStrings.todayWeekTitle, style: textTheme.titleMedium),
-          const SizedBox(height: AppSpacing.md),
-          _FadeSlideIn(
-            delay: const Duration(milliseconds: 40),
-            child: reminderEnabled && reminderTimeLabel != null
-                ? Row(
-                    children: [
-                      Icon(Icons.notifications_outlined, size: 18, color: muted),
-                      const SizedBox(width: AppSpacing.sm),
-                      Expanded(child: Text(reminderTimeLabel!, style: textTheme.bodyMedium?.copyWith(color: muted))),
-                    ],
-                  )
-                : PressScale(
-                    child: InkWell(
-                      onTap: onOpenSettings,
-                      child: Row(
-                        children: [
-                          Icon(Icons.notifications_off_outlined, size: 18, color: muted),
-                          const SizedBox(width: AppSpacing.sm),
-                          Expanded(
-                            child:
-                                Text(AppStrings.todayReminderOff, style: textTheme.bodyMedium?.copyWith(color: muted)),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-          ),
-          const SizedBox(height: AppSpacing.md),
-          _FadeSlideIn(
-            delay: const Duration(milliseconds: 80),
-            child: Row(
-              children: [
-                Expanded(child: _StatColumn(label: AppStrings.todayAvgBedtime, value: avgBedtime)),
-                Expanded(child: _StatColumn(label: AppStrings.todayAvgDuration, value: avgDuration)),
-                Expanded(child: _StatColumn(label: AppStrings.todayAvgAwakenings, value: avgAwakenings)),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _StatColumn extends StatelessWidget {
-  const _StatColumn({required this.label, required this.value});
+class _StatRow extends StatelessWidget {
+  const _StatRow({required this.label, required this.value, required this.ink, required this.muted});
 
   final String label;
   final String value;
+  final Color ink;
+  final Color muted;
 
   @override
   Widget build(BuildContext context) {
-    final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6);
-    return Column(
+    return Row(
       children: [
-        Text(value, style: Theme.of(context).textTheme.titleMedium),
-        const SizedBox(height: AppSpacing.xs),
         Text(
-          label,
-          textAlign: TextAlign.center,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(color: muted),
+          value,
+          style: TextStyle(
+            fontFamily: AppFonts.body,
+            fontWeight: FontWeight.w600,
+            fontSize: 20,
+            color: ink,
+            fontFeatures: const [FontFeature.tabularFigures()],
+          ),
+        ),
+        const SizedBox(width: AppSpacing.md),
+        Expanded(
+          child: Text(
+            label,
+            textAlign: TextAlign.left,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(fontFamily: AppFonts.body, fontSize: 15, color: muted),
+          ),
         ),
       ],
     );
   }
 }
 
-class _WeekStrip extends StatelessWidget {
-  const _WeekStrip({required this.nights});
+class _WeekBars extends StatelessWidget {
+  const _WeekBars({required this.week, required this.ink});
 
-  final List<Night> nights;
+  final List<Night> week;
+  final Color ink;
 
   static const _weekdayLabels = ['א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ש'];
 
   @override
   Widget build(BuildContext context) {
-    final cardBorder = Theme.of(context).brightness == Brightness.dark
-        ? AppColorsDark.cardBorder
-        : AppColorsLight.cardBorder;
     final today = DateTime.now();
     final days = List.generate(7, (i) => DateTime(today.year, today.month, today.day).subtract(Duration(days: 6 - i)));
-    const barMaxHeight = 32.0;
     final nightsByDay = days.map((day) {
-      return nights.where((n) {
+      return week.where((n) {
         final start = n.startUtc.toLocal();
         return start.year == day.year && start.month == day.month && start.day == day.day;
       }).firstOrNull;
     }).toList();
     final minutesByDay = nightsByDay.map((n) => n?.duration.inMinutes).toList();
 
-    return Row(
-      children: days.asMap().entries.map((entry) {
-        final index = entry.key;
-        final day = entry.value;
-        final night = nightsByDay[index];
-        final proportion = normalizeBarHeight(minutesByDay, index);
+    final present = minutesByDay.whereType<int>().toList();
+    int? shortestMinutes;
+    var hasSpread = false;
+    if (present.isNotEmpty) {
+      final min = present.reduce((a, b) => a < b ? a : b);
+      final max = present.reduce((a, b) => a > b ? a : b);
+      shortestMinutes = min;
+      hasSpread = max != min;
+    }
 
-        return Expanded(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs / 2),
-            child: Container(
-              padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
-              decoration: BoxDecoration(
-                border: Border.all(color: cardBorder, width: 1),
-                borderRadius: BorderRadius.circular(AppRadii.card),
-              ),
-              child: Column(
-                children: [
-                  Text(_weekdayLabels[day.weekday % 7], style: Theme.of(context).textTheme.bodyMedium),
-                  const SizedBox(height: AppSpacing.sm),
-                  _WeekCellBar(index: index, targetHeight: proportion * barMaxHeight, maxHeight: barMaxHeight),
-                  const SizedBox(height: AppSpacing.sm),
-                  Text(
-                    night != null ? _formatHoursMinutes(night.duration) : '–',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                ],
+    return Column(
+      children: [
+        for (var i = 0; i < 7; i++) ...[
+          if (i > 0) const SizedBox(height: AppSpacing.sm),
+          _WeekBarRow(
+            index: i,
+            weekdayLabel: _weekdayLabels[days[i].weekday % 7],
+            night: nightsByDay[i],
+            proportion: normalizeBarHeight(minutesByDay, i),
+            isShortest: hasSpread && minutesByDay[i] != null && minutesByDay[i] == shortestMinutes,
+            ink: ink,
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// A week-bar row whose bar grows from zero to [proportion] of the track
+/// width, anchored at the track's right edge (the axis, next to the weekday
+/// letter) and growing toward the left, after a stagger of 30ms per [index].
+/// Appears at full length instantly under reduced motion.
+class _WeekBarRow extends StatefulWidget {
+  const _WeekBarRow({
+    required this.index,
+    required this.weekdayLabel,
+    required this.night,
+    required this.proportion,
+    required this.isShortest,
+    required this.ink,
+  });
+
+  final int index;
+  final String weekdayLabel;
+  final Night? night;
+  final double proportion;
+  final bool isShortest;
+  final Color ink;
+
+  @override
+  State<_WeekBarRow> createState() => _WeekBarRowState();
+}
+
+class _WeekBarRowState extends State<_WeekBarRow> {
+  bool _started = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final delay = Duration(milliseconds: 30 * widget.index);
+    if (delay == Duration.zero) {
+      _started = true;
+    } else {
+      Future.delayed(delay, () {
+        if (mounted) setState(() => _started = true);
+      });
+    }
+  }
+
+  Widget _bar(double factor, Color color) {
+    return Align(
+      alignment: Alignment.centerRight,
+      child: FractionallySizedBox(
+        widthFactor: factor.clamp(0.0, 1.0),
+        alignment: Alignment.centerRight,
+        child: Container(height: 6, color: color),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = widget.ink.withValues(alpha: 0.6);
+    final barColor =
+        widget.isShortest ? Theme.of(context).colorScheme.primary : Theme.of(context).colorScheme.secondary;
+    final reduced = reduceMotion(context);
+    final target = widget.proportion.clamp(0.0, 1.0);
+    final value = widget.night == null ? '–' : _formatHoursMinutes(widget.night!.duration);
+
+    return SizedBox(
+      height: 22,
+      child: Row(
+        children: [
+          SizedBox(
+            width: 20,
+            child: Text(
+              widget.weekdayLabel,
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.clip,
+              style: TextStyle(fontFamily: AppFonts.body, fontSize: 14, color: widget.ink),
+            ),
+          ),
+          Expanded(
+            child: widget.night == null
+                ? const SizedBox.shrink()
+                : reduced
+                    ? _bar(target, barColor)
+                    : TweenAnimationBuilder<double>(
+                        tween: Tween(begin: 0, end: _started ? target : 0),
+                        duration: AppDurations.slow,
+                        curve: AppCurves.enter,
+                        builder: (context, factor, _) => _bar(factor, barColor),
+                      ),
+          ),
+          SizedBox(
+            width: 48,
+            child: Text(
+              value,
+              textAlign: TextAlign.center,
+              maxLines: 1,
+              overflow: TextOverflow.clip,
+              style: TextStyle(
+                fontFamily: AppFonts.body,
+                fontSize: 14,
+                color: muted,
+                fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
           ),
-        );
-      }).toList(),
+        ],
+      ),
     );
   }
 }
@@ -752,66 +869,6 @@ class _FadeSlideInState extends State<_FadeSlideIn> {
         opacity: t,
         child: Transform.translate(offset: Offset(0, 8 * (1 - t)), child: child),
       ),
-    );
-  }
-}
-
-/// A week-strip bar that grows from zero height to [targetHeight], after a
-/// stagger of 30ms per [index]. Appears at full height instantly under reduced motion.
-class _WeekCellBar extends StatefulWidget {
-  const _WeekCellBar({required this.index, required this.targetHeight, required this.maxHeight});
-
-  final int index;
-  final double targetHeight;
-  final double maxHeight;
-
-  @override
-  State<_WeekCellBar> createState() => _WeekCellBarState();
-}
-
-class _WeekCellBarState extends State<_WeekCellBar> {
-  bool _started = false;
-
-  @override
-  void initState() {
-    super.initState();
-    final delay = Duration(milliseconds: 30 * widget.index);
-    if (delay == Duration.zero) {
-      _started = true;
-    } else {
-      Future.delayed(delay, () {
-        if (mounted) setState(() => _started = true);
-      });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final color = Theme.of(context).colorScheme.primary.withValues(alpha: 0.5);
-    final reduced = reduceMotion(context);
-    final height = reduced ? widget.targetHeight : null;
-    return SizedBox(
-      height: widget.maxHeight,
-      width: 6,
-      child: Align(
-        alignment: Alignment.bottomCenter,
-        child: height != null
-            ? _bar(height, color)
-            : TweenAnimationBuilder<double>(
-                tween: Tween(begin: 0, end: _started ? widget.targetHeight : 0),
-                duration: AppDurations.slow,
-                curve: AppCurves.enter,
-                builder: (context, h, _) => _bar(h, color),
-              ),
-      ),
-    );
-  }
-
-  Widget _bar(double height, Color color) {
-    return Container(
-      height: height,
-      width: 6,
-      decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(3)),
     );
   }
 }

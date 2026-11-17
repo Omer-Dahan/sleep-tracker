@@ -37,9 +37,9 @@ Widget _wrap(Widget child, {bool disableAnimations = false}) {
 }
 
 /// The big duration counter is the only "9:12" text rendered at displayLarge's
-/// 60px size; the week strip repeats the same string at a smaller size.
+/// 64px size; the week bars repeat the same string at a smaller size.
 final Finder _counterFinder = find.byWidgetPredicate(
-  (widget) => widget is Text && widget.data == '9:12' && widget.style?.fontSize == 60,
+  (widget) => widget is Text && widget.data == '9:12' && widget.style?.fontSize == 64,
 );
 
 void main() {

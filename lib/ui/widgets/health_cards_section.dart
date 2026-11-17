@@ -6,8 +6,8 @@ import '../../data/night_repository.dart';
 import '../strings.dart';
 import '../theme/tokens.dart';
 
-/// Shows the sourced health cards selected for [night], or a muted hint
-/// when there is not yet enough history to judge weekly patterns.
+/// Shows the single most relevant sourced health tip for [night], or a
+/// muted hint when there is not yet enough history to judge weekly patterns.
 class HealthCardsSection extends StatelessWidget {
   const HealthCardsSection({super.key, required this.night, required this.week});
 
@@ -16,58 +16,45 @@ class HealthCardsSection extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final textTheme = Theme.of(context).textTheme;
     final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6);
     final selected = selection.selectHealthCards(night: night, week: week);
-
-    final cards = selected.map((card) {
-      switch (card) {
-        case selection.HealthCard.fixedWakeTime:
-          return cardFor(HealthCardId.fixedWakeTime);
-        case selection.HealthCard.eveningAnchor:
-          return cardFor(HealthCardId.eveningAnchor);
-        case selection.HealthCard.caffeineCutoff:
-          return cardFor(HealthCardId.caffeineCutoff);
-        case selection.HealthCard.eveningLight:
-          return cardFor(HealthCardId.eveningLight);
-        case selection.HealthCard.keepRhythm:
-          return cardFor(HealthCardId.keepRhythm);
-        case selection.HealthCard.napLength:
-          return cardFor(HealthCardId.napLength);
-        case selection.HealthCard.roomTemperature:
-          return cardFor(HealthCardId.roomTemperature);
-        case selection.HealthCard.alcohol:
-          return cardFor(HealthCardId.alcohol);
-        case selection.HealthCard.screens:
-          return cardFor(HealthCardId.screens);
-        case selection.HealthCard.exerciseTiming:
-          return cardFor(HealthCardId.exerciseTiming);
-      }
-    }).toList();
+    final card = selected.isNotEmpty && selection.hasEnoughHistory(week) ? cardFor(_cardIdFor(selected.first)) : null;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(AppStrings.todayTipsTitle, style: textTheme.titleMedium),
+        Text(
+          AppStrings.todayTipsTitle,
+          style: TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w500, fontSize: 13, color: muted),
+        ),
         const SizedBox(height: AppSpacing.md),
-        if (cards.isEmpty || !selection.hasEnoughHistory(week))
-          Text(AppStrings.todayTipsInsufficient, style: textTheme.bodyMedium?.copyWith(color: muted))
+        if (card == null)
+          Text(
+            AppStrings.todayTipsInsufficient,
+            style: TextStyle(fontFamily: AppFonts.body, fontSize: 15, color: muted),
+          )
         else
-          Column(
-            children: [
-              for (var i = 0; i < cards.length; i++) ...[
-                if (i > 0) const SizedBox(height: AppSpacing.md),
-                _HealthCardTile(card: cards[i]),
-              ],
-            ],
-          ),
+          _TipContent(card: card),
       ],
     );
   }
 }
 
-class _HealthCardTile extends StatelessWidget {
-  const _HealthCardTile({required this.card});
+HealthCardId _cardIdFor(selection.HealthCard card) => switch (card) {
+      selection.HealthCard.fixedWakeTime => HealthCardId.fixedWakeTime,
+      selection.HealthCard.eveningAnchor => HealthCardId.eveningAnchor,
+      selection.HealthCard.caffeineCutoff => HealthCardId.caffeineCutoff,
+      selection.HealthCard.eveningLight => HealthCardId.eveningLight,
+      selection.HealthCard.keepRhythm => HealthCardId.keepRhythm,
+      selection.HealthCard.napLength => HealthCardId.napLength,
+      selection.HealthCard.roomTemperature => HealthCardId.roomTemperature,
+      selection.HealthCard.alcohol => HealthCardId.alcohol,
+      selection.HealthCard.screens => HealthCardId.screens,
+      selection.HealthCard.exerciseTiming => HealthCardId.exerciseTiming,
+    };
+
+class _TipContent extends StatelessWidget {
+  const _TipContent({required this.card});
 
   final HealthCard card;
 
@@ -148,36 +135,28 @@ class _HealthCardTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cardBorder = Theme.of(context).brightness == Brightness.dark
-        ? AppColorsDark.cardBorder
-        : AppColorsLight.cardBorder;
-    final textTheme = Theme.of(context).textTheme;
-    final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6);
+    final ink = Theme.of(context).colorScheme.onSurface;
+    final muted = ink.withValues(alpha: 0.6);
 
     return Semantics(
       container: true,
-      child: Container(
-        width: double.infinity,
-        padding: const EdgeInsets.all(AppSpacing.lg),
-        decoration: BoxDecoration(
-          border: Border.all(color: cardBorder, width: 1),
-          borderRadius: BorderRadius.circular(AppRadii.card),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(_title, style: textTheme.titleSmall),
-            const SizedBox(height: AppSpacing.xs),
-            Text(_body, style: textTheme.bodyMedium),
-            const SizedBox(height: AppSpacing.xs),
-            Text(_action, style: textTheme.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
-            const SizedBox(height: AppSpacing.xs),
-            Text(
-              AppStrings.todayTipsSourcePrefix + card.sourceLine,
-              style: textTheme.bodySmall?.copyWith(color: muted),
-            ),
-          ],
-        ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(_title, style: TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w700, fontSize: 17, color: ink)),
+          const SizedBox(height: AppSpacing.sm),
+          Text(_body, style: TextStyle(fontFamily: AppFonts.body, fontSize: 15, height: 1.55, color: ink)),
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            _action,
+            style: TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w600, fontSize: 15, height: 1.55, color: ink),
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            AppStrings.todayTipsSourcePrefix + card.sourceLine,
+            style: TextStyle(fontFamily: AppFonts.body, fontSize: 12, color: muted),
+          ),
+        ],
       ),
     );
   }
