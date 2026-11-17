@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../app.dart';
 import '../../core/health_card_selection.dart';
@@ -462,7 +465,7 @@ class _TodayContentState extends State<_TodayContent> with SingleTickerProviderS
               style: TextStyle(fontFamily: AppFonts.body, fontSize: 12, color: muted),
             ),
           ),
-          _WeekBars(week: week, ink: ink, controller: _controller),
+          _WeekBars(week: week, ink: ink, controller: _controller, repository: widget.repository),
           const SizedBox(height: AppSpacing.xl),
           Divider(height: 1, thickness: 1, color: hairline),
           const SizedBox(height: AppSpacing.lg),
@@ -871,11 +874,12 @@ class _StatRow extends StatelessWidget {
 }
 
 class _WeekBars extends StatelessWidget {
-  const _WeekBars({required this.week, required this.ink, required this.controller});
+  const _WeekBars({required this.week, required this.ink, required this.controller, required this.repository});
 
   final List<Night> week;
   final Color ink;
   final Animation<double> controller;
+  final NightRepository repository;
 
   static const _weekdayLabels = ['א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ש'];
 
@@ -913,6 +917,7 @@ class _WeekBars extends StatelessWidget {
             isShortest: hasSpread && minutesByDay[i] != null && minutesByDay[i] == shortestMinutes,
             ink: ink,
             controller: controller,
+            repository: repository,
           ),
         ],
       ],
@@ -924,7 +929,12 @@ class _WeekBars extends StatelessWidget {
 /// width, anchored at the track's right edge (the axis, next to the weekday
 /// letter) and growing toward the left, staggered by [index] within the
 /// entrance sequence. Its value label fades in shortly after the bar starts.
-class _WeekBarRow extends StatelessWidget {
+///
+/// Rows for a night with data are tactile: a press scales the row down with
+/// a light haptic, a 300ms long press opens that night directly, and a
+/// plain tap flies the bar rectangle into the night screen's timeline band
+/// via a shared [Hero] tag built from the night's (stable, database) id.
+class _WeekBarRow extends StatefulWidget {
   const _WeekBarRow({
     required this.index,
     required this.weekdayLabel,
@@ -933,6 +943,7 @@ class _WeekBarRow extends StatelessWidget {
     required this.isShortest,
     required this.ink,
     required this.controller,
+    required this.repository,
   });
 
   final int index;
@@ -942,6 +953,61 @@ class _WeekBarRow extends StatelessWidget {
   final bool isShortest;
   final Color ink;
   final Animation<double> controller;
+  final NightRepository repository;
+
+  @override
+  State<_WeekBarRow> createState() => _WeekBarRowState();
+}
+
+class _WeekBarRowState extends State<_WeekBarRow> {
+  static const _pressScale = 0.99;
+  static const _pressDuration = Duration(milliseconds: 90);
+  static const _longPressDuration = Duration(milliseconds: 300);
+
+  bool _pressed = false;
+  Timer? _longPressTimer;
+  bool _longPressFired = false;
+
+  String get _heroTag => 'night-bar-${widget.night!.id}';
+
+  void _onTapDown(TapDownDetails details) {
+    setState(() => _pressed = true);
+    HapticFeedback.lightImpact();
+    _longPressFired = false;
+    _longPressTimer = Timer(_longPressDuration, _openDirect);
+  }
+
+  void _onTapUp(TapUpDetails details) {
+    _longPressTimer?.cancel();
+    if (mounted) setState(() => _pressed = false);
+    if (!_longPressFired) _openWithHero();
+  }
+
+  void _onTapCancel() {
+    _longPressTimer?.cancel();
+    if (mounted) setState(() => _pressed = false);
+  }
+
+  void _openDirect() {
+    _longPressFired = true;
+    if (!mounted) return;
+    setState(() => _pressed = false);
+    Navigator.of(context).push(
+      nightScreenRoute(context, night: widget.night!, repository: widget.repository),
+    );
+  }
+
+  void _openWithHero() {
+    Navigator.of(context).push(
+      nightScreenRoute(context, night: widget.night!, repository: widget.repository, heroTag: _heroTag),
+    );
+  }
+
+  @override
+  void dispose() {
+    _longPressTimer?.cancel();
+    super.dispose();
+  }
 
   Widget _bar(double factor, Color color) {
     return Align(
@@ -956,43 +1022,45 @@ class _WeekBarRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final muted = ink.withValues(alpha: 0.6);
-    final barColor = isShortest ? Theme.of(context).colorScheme.primary : Theme.of(context).colorScheme.secondary;
-    final target = proportion.clamp(0.0, 1.0);
-    final value = night == null ? '–' : _formatHoursMinutes(night!.duration);
-    final barStart = _Entrance.weekBarsStart + index * _Entrance.weekBarStagger;
+    final night = widget.night;
+    final muted = widget.ink.withValues(alpha: 0.6);
+    final barColor =
+        widget.isShortest ? Theme.of(context).colorScheme.primary : Theme.of(context).colorScheme.secondary;
+    final target = widget.proportion.clamp(0.0, 1.0);
+    final value = night == null ? '–' : _formatHoursMinutes(night.duration);
+    final barStart = _Entrance.weekBarsStart + widget.index * _Entrance.weekBarStagger;
     final labelStart = barStart + _Entrance.weekLabelDelay;
 
-    return SizedBox(
+    final bar = night == null
+        ? const SizedBox.shrink()
+        : AnimatedBuilder(
+            animation: widget.controller,
+            builder: (context, _) {
+              final barT = _stage(
+                widget.controller.value,
+                barStart,
+                barStart + _Entrance.weekBarDuration,
+                AppCurves.enter,
+              );
+              return _bar(target * barT, barColor);
+            },
+          );
+
+    final row = SizedBox(
       height: 22,
       child: Row(
         children: [
           SizedBox(
             width: 20,
             child: Text(
-              weekdayLabel,
+              widget.weekdayLabel,
               textAlign: TextAlign.center,
               maxLines: 1,
               overflow: TextOverflow.clip,
-              style: TextStyle(fontFamily: AppFonts.body, fontSize: 14, color: ink),
+              style: TextStyle(fontFamily: AppFonts.body, fontSize: 14, color: widget.ink),
             ),
           ),
-          Expanded(
-            child: night == null
-                ? const SizedBox.shrink()
-                : AnimatedBuilder(
-                    animation: controller,
-                    builder: (context, _) {
-                      final barT = _stage(
-                        controller.value,
-                        barStart,
-                        barStart + _Entrance.weekBarDuration,
-                        AppCurves.enter,
-                      );
-                      return _bar(target * barT, barColor);
-                    },
-                  ),
-          ),
+          Expanded(child: night == null ? bar : Hero(tag: _heroTag, child: bar)),
           SizedBox(
             width: 48,
             child: night == null
@@ -1009,10 +1077,10 @@ class _WeekBarRow extends StatelessWidget {
                     ),
                   )
                 : AnimatedBuilder(
-                    animation: controller,
+                    animation: widget.controller,
                     builder: (context, child) {
                       final labelT = _stage(
-                        controller.value,
+                        widget.controller.value,
                         labelStart,
                         labelStart + _Entrance.weekLabelDuration,
                         AppCurves.enter,
@@ -1034,6 +1102,21 @@ class _WeekBarRow extends StatelessWidget {
                   ),
           ),
         ],
+      ),
+    );
+
+    if (night == null) return row;
+
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTapDown: _onTapDown,
+      onTapUp: _onTapUp,
+      onTapCancel: _onTapCancel,
+      child: AnimatedScale(
+        scale: _pressed ? _pressScale : 1.0,
+        duration: reduceMotion(context) ? Duration.zero : _pressDuration,
+        curve: AppCurves.standard,
+        child: row,
       ),
     );
   }

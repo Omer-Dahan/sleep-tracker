@@ -25,12 +25,18 @@ import 'ui/theme/motion.dart';
 /// instead of the platform default so the push reads as softer than a
 /// screen swap. Still a plain [Navigator] push, so back button/gesture
 /// behavior is untouched.
-Route<void> nightScreenRoute(BuildContext context, {required Night night, required NightRepository repository}) {
+Route<void> nightScreenRoute(
+  BuildContext context, {
+  required Night night,
+  required NightRepository repository,
+  Object? heroTag,
+}) {
   final duration = reduceMotion(context) ? Duration.zero : AppDurations.route;
   return PageRouteBuilder<void>(
     transitionDuration: duration,
     reverseTransitionDuration: duration,
-    pageBuilder: (context, animation, secondaryAnimation) => NightScreen(night: night, repository: repository),
+    pageBuilder: (context, animation, secondaryAnimation) =>
+        NightScreen(night: night, repository: repository, heroTag: heroTag),
     transitionsBuilder: (context, animation, secondaryAnimation, child) {
       final curved = CurvedAnimation(parent: animation, curve: AppCurves.enter, reverseCurve: AppCurves.exit);
       return FadeTransition(

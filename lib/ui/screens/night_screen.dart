@@ -64,10 +64,15 @@ class CorrectionTracker {
 }
 
 class NightScreen extends StatefulWidget {
-  const NightScreen({super.key, required this.night, required this.repository});
+  const NightScreen({super.key, required this.night, required this.repository, this.heroTag});
 
   final Night night;
   final NightRepository repository;
+
+  /// When set, wraps the timeline in a [Hero] with this tag so a push from
+  /// a matching source (the Today screen's week bar) flies the bar
+  /// rectangle into the timeline band instead of a plain fade/slide.
+  final Object? heroTag;
 
   @override
   State<NightScreen> createState() => _NightScreenState();
@@ -283,45 +288,48 @@ class _NightScreenState extends State<NightScreen> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                AnimatedSwitcher(
-                                  duration: reduceMotion(context)
-                                      ? Duration.zero
-                                      : const Duration(milliseconds: 240),
-                                  switchInCurve: AppCurves.standard,
-                                  switchOutCurve: AppCurves.standard,
-                                  child: _isEmptySelection
-                                      ? const _EmptyTimelineState(
-                                          key: ValueKey('timeline-empty'),
-                                        )
-                                      : _Timeline(
-                                          key: const ValueKey(
-                                            'timeline-active',
+                                _maybeHero(
+                                  widget.heroTag,
+                                  AnimatedSwitcher(
+                                    duration: reduceMotion(context)
+                                        ? Duration.zero
+                                        : const Duration(milliseconds: 240),
+                                    switchInCurve: AppCurves.standard,
+                                    switchOutCurve: AppCurves.standard,
+                                    child: _isEmptySelection
+                                        ? const _EmptyTimelineState(
+                                            key: ValueKey('timeline-empty'),
+                                          )
+                                        : _Timeline(
+                                            key: const ValueKey(
+                                              'timeline-active',
+                                            ),
+                                            rangeStart: _rangeStart,
+                                            rangeEnd: _rangeEnd,
+                                            start: _start,
+                                            end: _end,
+                                            screenOnBlocks: _screenOnBlocks,
+                                            awakeningMarks: _awakeningMarks,
+                                            draggingStart: _draggingStart,
+                                            draggingEnd: _draggingEnd,
+                                            fractionOf: _fractionOf,
+                                            onDragStart: _dragStart,
+                                            onDragEnd: _dragEnd,
+                                            onDragStartBegin: () => setState(
+                                              () => _draggingStart = true,
+                                            ),
+                                            onDragStartEnd: () => setState(
+                                              () => _draggingStart = false,
+                                            ),
+                                            onDragEndBegin: () => setState(
+                                              () => _draggingEnd = true,
+                                            ),
+                                            onDragEndEnd: () => setState(
+                                              () => _draggingEnd = false,
+                                            ),
+                                            onTapScreenOnBlock: _markNotAsleep,
                                           ),
-                                          rangeStart: _rangeStart,
-                                          rangeEnd: _rangeEnd,
-                                          start: _start,
-                                          end: _end,
-                                          screenOnBlocks: _screenOnBlocks,
-                                          awakeningMarks: _awakeningMarks,
-                                          draggingStart: _draggingStart,
-                                          draggingEnd: _draggingEnd,
-                                          fractionOf: _fractionOf,
-                                          onDragStart: _dragStart,
-                                          onDragEnd: _dragEnd,
-                                          onDragStartBegin: () => setState(
-                                            () => _draggingStart = true,
-                                          ),
-                                          onDragStartEnd: () => setState(
-                                            () => _draggingStart = false,
-                                          ),
-                                          onDragEndBegin: () => setState(
-                                            () => _draggingEnd = true,
-                                          ),
-                                          onDragEndEnd: () => setState(
-                                            () => _draggingEnd = false,
-                                          ),
-                                          onTapScreenOnBlock: _markNotAsleep,
-                                        ),
+                                  ),
                                 ),
                                 const SizedBox(height: AppSpacing.sm),
                                 _HourTicks(
@@ -418,6 +426,12 @@ class _NightScreenState extends State<NightScreen> {
       ),
     );
   }
+}
+
+/// Wraps [child] in a [Hero] under [tag] when [tag] is non-null, otherwise
+/// returns [child] unwrapped.
+Widget _maybeHero(Object? tag, Widget child) {
+  return tag == null ? child : Hero(tag: tag, child: child);
 }
 
 String _twoDigits(int value) => value.toString().padLeft(2, '0');

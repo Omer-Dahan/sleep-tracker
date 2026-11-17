@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sheket/core/models.dart';
 import 'package:sheket/core/usage_source.dart';
 import 'package:sheket/data/night_repository.dart';
+import 'package:sheket/ui/screens/night_screen.dart';
 import 'package:sheket/ui/screens/today_screen.dart';
 import 'package:sheket/ui/strings.dart';
 import 'package:sheket/ui/theme/app_theme.dart';
@@ -218,6 +219,18 @@ void main() {
 
     await tester.scrollUntilVisible(find.text(AppStrings.todayTipsTitle), 300);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('tapping a week row opens that night in the night screen', (tester) async {
+    final repository = await _seededRepository();
+    await tester.pumpWidget(_wrap(TodayScreen(repository: repository, usageSource: FakeUsageSource())));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('א').first);
+    await tester.pumpAndSettle();
+
+    expect(find.byType(NightScreen), findsOneWidget);
+    expect(find.text(AppStrings.todaySleepDuration), findsNothing);
   });
 
   testWidgets('renders seeded data in dark theme', (tester) async {
