@@ -97,7 +97,10 @@ void main() {
       }
       await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/today_t000.png'));
 
-      await tester.pump(const Duration(milliseconds: 150));
+      await tester.pump(const Duration(milliseconds: 120));
+      await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/today_t120.png'));
+
+      await tester.pump(const Duration(milliseconds: 30));
       await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/today_t150.png'));
 
       await tester.pump(const Duration(milliseconds: 250));
@@ -105,6 +108,9 @@ void main() {
 
       await tester.pump(const Duration(milliseconds: 500));
       await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/today_t900.png'));
+
+      await tester.pumpAndSettle();
+      await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/today_tend.png'));
     },
     skip: !autoUpdateGoldenFiles,
   );
