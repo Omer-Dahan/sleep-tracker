@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/appearance_preferences.dart';
+import '../../core/clock_alarm.dart';
 import '../../core/error_log.dart';
 import '../../core/health_writer.dart';
 import '../../core/reminder_planner.dart';
@@ -61,6 +62,7 @@ class SettingsScreen extends StatefulWidget {
     required this.nightRepository,
     required this.sensorSource,
     this.appearance,
+    this.clockAlarm,
     this.onAppearanceChanged,
     this.permissionWatchdogTimeout = sensorPermissionWatchdogTimeout,
   });
@@ -69,6 +71,7 @@ class SettingsScreen extends StatefulWidget {
   final NightRepository nightRepository;
   final SensorSource sensorSource;
   final AppearancePreferences? appearance;
+  final ClockAlarm? clockAlarm;
   final ValueChanged<Enum>? onAppearanceChanged;
 
   /// Override point for tests: shortens the permission-phase cap so a
@@ -799,6 +802,33 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
             ),
             const SizedBox(height: AppSpacing.xxl),
             _sleepWindowSection(),
+            if (widget.clockAlarm case final alarm?)
+              ListenableBuilder(
+                listenable: alarm,
+                builder: (context, _) {
+                  final time = alarm.time;
+                  final formatted = time == null ? null : MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(time), alwaysUse24HourFormat: true);
+                  final status = switch ((alarm.mechanism, alarm.reason, formatted)) {
+                    ('system', _, final String hour) => 'כוון ל-$hour באמצעות התראת המערכת.',
+                    ('clock', null, final String hour) => 'כוון ל-$hour בשעון של הטלפון.',
+                    ('clock', _, final String hour) => 'נשלחה בקשה ל-$hour לשעון של הטלפון. אפשר לבדוק אותה באפליקציית השעון.',
+                    (_, 'no_pending_alarm', _) => 'אין כרגע שעון מעורר עתידי שתוזמן משקט.',
+                    (_, 'past', _) => 'השעון לא כוון כי שעת היקיצה כבר עברה.',
+                    (_, 'no_bedtime', _) => 'השעון לא כוון כי עדיין אין שעת שינה שמורה או נלמדת.',
+                    (_, 'night_ended', _) => 'הלילה הסתיים לאחר יותר מ-20 דקות של שימוש בטלפון.',
+                    (_, 'notifications_disabled', _) => 'השעון לא כוון. התראות המערכת חסומות.',
+                    (_, 'exact_alarm_denied', _) => 'השעון לא כוון. אין הרשאה לתזמון מדויק.',
+                    (_, 'unavailable' || 'timeout' || 'foreground_required', _) => 'לא ניתן לאשר את מצב השעון כרגע.',
+                    _ => 'השעון לא כוון. כדי לכוון אותו אוטומטית, פתח את שקט בין 20:00 ל-02:00.',
+                  };
+                  return _SettingsRow(
+                    label: 'שעון מעורר',
+                    subtitle: alarm.busy ? 'בודק את השעון המעורר…' : status,
+                    actionLabel: 'כוון שעון מעורר עכשיו',
+                    onAction: alarm.busy ? null : () => alarm.refresh(manual: true),
+                  );
+                },
+              ),
             const SizedBox(height: AppSpacing.xxl),
             _SettingsSection(
               title: AppStrings.settingsRemindersSection,

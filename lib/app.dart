@@ -6,6 +6,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/appearance_preferences.dart';
+import 'core/clock_alarm.dart';
 
 import 'core/scan_clock.dart';
 import 'core/sensor_source.dart';
@@ -76,6 +77,7 @@ class SheketApp extends StatefulWidget {
 
 class _SheketAppState extends State<SheketApp> with WidgetsBindingObserver {
   AppearancePreferences? _appearance;
+  late final ClockAlarm _clockAlarm;
   Timer? _themeTimer;
   ThemeMode _themeMode = ThemeMode.light;
 
@@ -84,6 +86,12 @@ class _SheketAppState extends State<SheketApp> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _loadAppearance();
+    _clockAlarm = ClockAlarm(widget.nightRepository, widget.usageSource, widget.now);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        _clockAlarm.foreground(true);
+      }
+    });
   }
 
   Future<void> _loadAppearance() async {
@@ -125,12 +133,14 @@ class _SheketAppState extends State<SheketApp> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) _updateTheme();
+    _clockAlarm.foreground(state == AppLifecycleState.resumed);
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _themeTimer?.cancel();
+    _clockAlarm.dispose();
     super.dispose();
   }
 
@@ -177,6 +187,7 @@ class _SheketAppState extends State<SheketApp> with WidgetsBindingObserver {
             nightRepository: widget.nightRepository,
             sensorSource: widget.sensorSource,
             appearance: _appearance,
+            clockAlarm: _clockAlarm,
             onAppearanceChanged: _saveAppearance,
           ),
         ),
@@ -191,6 +202,7 @@ class _NavShell extends StatefulWidget {
     required this.nightRepository,
     required this.sensorSource,
     required this.appearance,
+    required this.clockAlarm,
     required this.onAppearanceChanged,
   });
 
@@ -198,6 +210,7 @@ class _NavShell extends StatefulWidget {
   final NightRepository nightRepository;
   final SensorSource sensorSource;
   final AppearancePreferences? appearance;
+  final ClockAlarm clockAlarm;
   final ValueChanged<Enum> onAppearanceChanged;
 
   @override
@@ -294,6 +307,7 @@ class _NavShellState extends State<_NavShell> with SingleTickerProviderStateMixi
         nightRepository: widget.nightRepository,
         sensorSource: widget.sensorSource,
         appearance: widget.appearance,
+        clockAlarm: widget.clockAlarm,
         onAppearanceChanged: widget.onAppearanceChanged,
       ),
     ];

@@ -149,6 +149,9 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        val clockAlarm = ClockAlarm(this)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.omer.sheket/alarm")
+            .setMethodCallHandler(clockAlarm::handle)
         ReminderAlarms.install(this, flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName).setMethodCallHandler { call, result ->
             when (call.method) {
