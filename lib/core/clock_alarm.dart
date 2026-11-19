@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/night_repository.dart';
+import 'error_log.dart';
 import 'learned_bedtime.dart';
 import 'models.dart';
 import 'sleep_algorithm.dart';
@@ -108,7 +109,9 @@ class ClockAlarm extends ChangeNotifier {
     int? sleepMinutes,
     int? latestMinute,
   }) async {
-    if (busy || !_foreground) return;
+    if (_disposed) return _skip('disposed');
+    if (busy) return _skip('busy');
+    if (!_foreground) return _skip('background');
     _wakeCheck?.cancel();
     _wakeCheck = null;
     busy = true;
@@ -148,11 +151,13 @@ class ClockAlarm extends ChangeNotifier {
         if (time != null && _foreground && !await _cancel()) {
           reason = 'cancel_failed';
         }
-        return;
+        return _skip(reason == 'cancel_failed' ? 'cancel_failed' : 'disabled');
       }
       final current = now().toLocal();
       final evening = current.hour >= 20 || current.hour < 2;
-      if (!manual && !evening && time == null) return;
+      if (!manual && !evening && time == null) {
+        return _skip('outside_evening_window');
+      }
 
       final window = SleepWindowPreference.read(prefs);
       final night = DateTime(
@@ -202,17 +207,20 @@ class ClockAlarm extends ChangeNotifier {
         final end = woke.add(awakeningSplitThreshold);
         if (current.isAfter(end)) {
           final armed = time;
-          if (armed != null && !armed.isAfter(cap) && _foreground) {
-            await _cancel();
+          if (armed != null &&
+              !armed.isAfter(cap) &&
+              _foreground &&
+              !await _cancel()) {
+            return _skip('cancel_failed');
           }
           if (!manual) {
             if (time == null) reason = 'night_ended';
-            return;
+            return _skip('night_ended');
           }
           final next = DateTime(anchor.year, anchor.month, anchor.day + 1, 12);
           if (bedtime == null) {
             reason = 'no_bedtime';
-            return;
+            return _skip('no_bedtime');
           }
           await _arm(at(next, bedtime), capFor(next));
           return;
@@ -222,9 +230,12 @@ class ClockAlarm extends ChangeNotifier {
         final start = segment.start ?? projected;
         if (start == null) {
           reason = 'no_bedtime';
+          _skip('no_bedtime');
         } else {
           await _arm(start, cap);
         }
+      } else {
+        _skip('outside_evening_window');
       }
       final armed = time;
       if (woke != null && armed != null && !armed.isAfter(cap) && _foreground) {
@@ -235,10 +246,13 @@ class ClockAlarm extends ChangeNotifier {
       }
     } on TimeoutException {
       reason = 'timeout';
-    } on PlatformException {
+      _skip('timeout');
+    } on PlatformException catch (error) {
       reason = 'unavailable';
+      _skip('unavailable', detail: error.code);
     } on MissingPluginException {
       reason = 'unavailable';
+      _skip('missing_plugin');
     } finally {
       busy = false;
       if (!_disposed) notifyListeners();
@@ -247,6 +261,13 @@ class ClockAlarm extends ChangeNotifier {
         unawaited(refresh());
       }
     }
+  }
+
+  void _skip(String reason, {String? detail}) {
+    ErrorLog.instance.trace(
+      'alarm.arm_skipped',
+      'reason=$reason${detail == null ? '' : ' detail=$detail'}',
+    );
   }
 
   Future<void> _arm(DateTime start, DateTime cap) async {
@@ -259,17 +280,19 @@ class ClockAlarm extends ChangeNotifier {
     );
     final wake = target.time;
     if (wake == null) {
-      if (time != null && _foreground && !await _cancel()) return;
+      if (time != null && _foreground && !await _cancel()) {
+        return _skip('cancel_failed');
+      }
       reason = target.reason;
-      return;
+      return _skip(target.reason!);
     }
     if (wake == time) {
       capped = start.add(duration).isAfter(cap);
-      return;
+      return _skip('already_armed');
     }
-    if (!_foreground) return;
-    if (time != null && !await _cancel()) return;
-    if (!_foreground) return;
+    if (!_foreground) return _skip('background');
+    if (time != null && !await _cancel()) return _skip('cancel_failed');
+    if (!_foreground) return _skip('background');
     final result = await _call('armClockAlarm', {
       'hour': wake.hour,
       'minute': wake.minute,
@@ -277,7 +300,12 @@ class ClockAlarm extends ChangeNotifier {
       'time': wake.millisecondsSinceEpoch,
     });
     _read(result);
-    if (time == wake) capped = start.add(duration).isAfter(cap);
+    if (time != wake) return _skip(reason ?? 'unavailable');
+    capped = start.add(duration).isAfter(cap);
+    ErrorLog.instance.trace(
+      result['armed'] == true ? 'alarm.arm' : 'alarm.arm_requested',
+      'local=$wake mechanism=$mechanism${reason == null ? '' : ' reason=$reason'}',
+    );
   }
 
   Future<bool> _cancel() async {

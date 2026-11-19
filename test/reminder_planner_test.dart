@@ -107,6 +107,29 @@ void main() {
     );
   }
 
+  test('an identical pending evening reminder is left in place', () async {
+    final calls = _mockNotificationChannel();
+    final now = DateTime(2026, 11, 19, 11, 35);
+    final repository = InMemoryNightRepository();
+    final planner = await makePlanner(repository, now: now);
+    await planner.scheduleEvening();
+
+    final nextPlanner = await makePlanner(repository, now: now);
+    await nextPlanner.scheduleEvening();
+
+    expect(calls.where((call) => call.method == 'zonedSchedule'), hasLength(1));
+    expect(calls.where((call) => call.method == 'cancel'), isEmpty);
+    expect(
+      ErrorLog.instance.lines.last,
+      endsWith('reminder.schedule_skipped id=1001 reason=already_pending'),
+    );
+
+    await const SleepWindowPreference(startMinute: 1380, endMinute: 420)
+        .save(await SharedPreferences.getInstance());
+    await nextPlanner.scheduleEvening();
+    expect(calls.where((call) => call.method == 'zonedSchedule'), hasLength(2));
+  });
+
   group('learnedBedtime', () {
     test('falls back when fewer than 3 nights are on record', () async {
       _mockNotificationChannel();
@@ -441,6 +464,69 @@ void main() {
           });
     });
 
+    test('rearm uses observed unlock and requires its saved night', () async {
+      final today = DateTime.now();
+      final bedtime = DateTime(today.year, today.month, today.day + 1, 0, 48);
+      final unlock = DateTime(bedtime.year, bedtime.month, bedtime.day, 7);
+      usage.events.addAll([
+        ScreenEvent(type: ScreenEventType.screenNonInteractive, timestamp: bedtime),
+        ScreenEvent(type: ScreenEventType.screenInteractive, timestamp: unlock),
+      ]);
+      final repository = InMemoryNightRepository();
+      final planner = await makePlanner(
+        repository,
+        now: unlock.add(const Duration(minutes: 5)),
+        usageSource: usage,
+      );
+      await planner.rearmMorning();
+      const id = ReminderPlanner.morningNotificationId;
+      Iterable<MethodCall> summaries() => notifications.where(
+        (call) => call.method == 'zonedSchedule' && call.arguments['id'] == id,
+      );
+
+      expect(summaries(), isEmpty);
+      expect(ErrorLog.instance.lines, contains(
+        endsWith('reminder.schedule_skipped id=$id reason=no_night_for_unlock_day'),
+      ));
+
+      await repository.upsertNight(
+        start: bedtime,
+        end: unlock.add(const Duration(minutes: 10)),
+        awakenings: 0,
+      );
+      await planner.rearmMorning();
+
+      final scheduled = DateTime.parse(
+        summaries().single.arguments['scheduledDateTimeISO8601'] as String,
+      );
+      expect(scheduled.toLocal(), unlock.add(ReminderPlanner.morningDelay));
+      expect(ErrorLog.instance.lines, contains(contains('reminder.schedule id=$id ')));
+    });
+
+    test('a learned trim after 04:00 preserves and stores the early night', () async {
+      final start = DateTime(2026, 11, 18, 23);
+      final wake = DateTime(2026, 11, 19, 8);
+      usage.events.addAll([
+        ScreenEvent(type: ScreenEventType.screenNonInteractive, timestamp: start),
+        ScreenEvent(type: ScreenEventType.screenInteractive, timestamp: wake),
+      ]);
+      final repository = await _repositoryWithNights([
+        DateTime(2026, 11, 15, 2),
+        DateTime(2026, 11, 16, 2),
+        DateTime(2026, 11, 17, 2),
+      ]);
+      // The learned floor is 01:00, but the first later screen-off is at 04:30.
+      usage.events.insertAll(1, [
+        ScreenEvent(type: ScreenEventType.screenInteractive, timestamp: DateTime(2026, 11, 19, 4, 25)),
+        ScreenEvent(type: ScreenEventType.screenNonInteractive, timestamp: DateTime(2026, 11, 19, 4, 30)),
+      ]);
+      await repository.syncFromUsageSource(usage, lookbackDays: 1, now: wake);
+      final night = await repository.nightForSleepDate(DateTime(2026, 11, 18, 12));
+      expect(night?.startUtc, start.toUtc());
+      expect(night?.endUtc, wake.toUtc());
+      expect(ErrorLog.instance.lines, contains(endsWith('reason=trim_outside_start_hours')));
+    });
+
     test('still awake uses the saved window and turns off cleanly', () async {
       final prefs = await SharedPreferences.getInstance();
       await const SleepWindowPreference(
@@ -569,12 +655,13 @@ void main() {
     test(
       'a night row suppresses the missing-night schedule and delivery',
       () async {
-        final repository = await _repositoryWithNights([
-          DateTime(2026, 11, 18, 23),
-        ]);
+        final today = DateTime.now();
+        final bedtime = DateTime(today.year, today.month, today.day, 23);
+        final morning = DateTime(today.year, today.month, today.day + 1);
+        final repository = await _repositoryWithNights([bedtime]);
         final planner = await makePlanner(
           repository,
-          now: DateTime(2026, 11, 19, 8),
+          now: morning.add(const Duration(hours: 8)),
           usageSource: usage,
         );
         await planner.planMissingNight();
@@ -584,7 +671,7 @@ void main() {
           (await planner.status(kind: ReminderKind.missingNight)).state,
           ReminderState.nightExists,
         );
-        final at = DateTime(2026, 11, 19, 11);
+        final at = morning.add(const Duration(hours: 11));
         final delivery = await makePlanner(
           repository,
           now: at,

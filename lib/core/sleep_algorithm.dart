@@ -148,18 +148,22 @@ SleepWindow? findSleepWindow(
     var window = candidate;
     if (candidate.start.isBefore(floor)) {
       window = _trimStart(candidate, floor, events);
-      if (!floor.isBefore(candidate.end) || window.duration < _minSleepDuration) {
+      final reason = !floor.isBefore(candidate.end)
+          ? 'floor_at_or_after_end'
+          : window.duration < _minSleepDuration
+          ? 'trim_below_minimum'
+          : window.start.toLocal().hour >= 4 && window.start.toLocal().hour < 12
+          ? 'trim_outside_start_hours'
+          : null;
+      if (reason != null) {
         ErrorLog.instance.trace(
           'sleep.start.floor_skipped',
           'start=${local.toIso8601String()} floor=${floor.toIso8601String()} '
-              'reason=${!floor.isBefore(candidate.end) ? 'floor_at_or_after_end' : 'trim_below_minimum'}',
+              'reason=$reason',
         );
         window = candidate;
       }
     }
-    final startHour = window.start.toLocal().hour;
-    if (startHour >= 4 && startHour < 12) continue;
-
     best = window;
     original = candidate;
   }

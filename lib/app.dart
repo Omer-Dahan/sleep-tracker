@@ -190,6 +190,7 @@ class _SheketAppState extends State<SheketApp> with WidgetsBindingObserver {
             sensorSource: widget.sensorSource,
             appearance: _appearance,
             clockAlarm: _clockAlarm,
+            now: widget.now,
             onAppearanceChanged: _saveAppearance,
           ),
         ),
@@ -205,6 +206,7 @@ class _NavShell extends StatefulWidget {
     required this.sensorSource,
     required this.appearance,
     required this.clockAlarm,
+    required this.now,
     required this.onAppearanceChanged,
   });
 
@@ -213,6 +215,7 @@ class _NavShell extends StatefulWidget {
   final SensorSource sensorSource;
   final AppearancePreferences? appearance;
   final ClockAlarm clockAlarm;
+  final DateTime Function() now;
   final ValueChanged<Enum> onAppearanceChanged;
 
   @override
@@ -245,16 +248,31 @@ class _NavShellState extends State<_NavShell>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (_ready && state == AppLifecycleState.resumed) _refreshReminders();
+    if (_ready && state == AppLifecycleState.resumed) {
+      _refreshReminders(syncNight: true);
+    }
   }
 
-  void _refreshReminders() {
+  void _refreshReminders({bool syncNight = false}) {
     _reminderRefresh = _reminderRefresh.then((_) async {
       if (!mounted) return;
       try {
         final prefs = await SharedPreferences.getInstance();
         await prefs.reload();
-        if (prefs.getBool(ReminderPlanner.permissionAskedKey) != true) return;
+        if (prefs.getBool(ReminderPlanner.permissionAskedKey) != true) {
+          ErrorLog.instance.trace(
+            'reminder.refresh_skipped',
+            'reason=permission_not_requested',
+          );
+          return;
+        }
+        if (syncNight && !kSeedDemo && await widget.usageSource.hasPermission()) {
+          await widget.nightRepository.syncFromUsageSource(
+            widget.usageSource,
+            lookbackDays: 1,
+            now: widget.now(),
+          );
+        }
         final notifications = FlutterLocalNotificationsPlugin();
         await ReminderPlanner.initialize(notifications);
         final planner = ReminderPlanner(
@@ -262,6 +280,7 @@ class _NavShellState extends State<_NavShell>
           notifications: notifications,
           prefs: prefs,
           usageSource: widget.usageSource,
+          clock: widget.now,
         );
         await planner.restoreEvening();
         await planner.rearmMorning();
@@ -319,7 +338,10 @@ class _NavShellState extends State<_NavShell>
     if (kSeedDemo) {
       await seedDemoData(widget.nightRepository);
     } else {
-      await widget.nightRepository.syncFromUsageSource(widget.usageSource);
+      await widget.nightRepository.syncFromUsageSource(
+        widget.usageSource,
+        now: widget.now(),
+      );
       unawaited(widget.nightRepository.pruneLocalData());
       unawaited(ScanClock.record());
     }

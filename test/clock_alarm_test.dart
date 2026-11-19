@@ -2,6 +2,8 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sheket/core/clock_alarm.dart';
+import 'package:sheket/core/error_log.dart';
+import 'package:sheket/core/models.dart';
 import 'package:sheket/core/sleep_window_preference.dart';
 import 'package:sheket/core/usage_source.dart';
 import 'package:sheket/data/night_repository.dart';
@@ -46,7 +48,7 @@ void main() {
     expect(result.reason, 'past');
   });
 
-  test('pressing the same target twice dispatches one alarm', () async {
+  test('wake alarm traces arming and refusal decisions', () async {
     SharedPreferences.setMockInitialValues({
       SleepWindowPreference.key: ['1395', '540'],
     });
@@ -54,35 +56,113 @@ void main() {
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     var armCalls = 0;
+    String? nativeRefusal;
+    var failState = false;
+    var holdState = false;
+    var current = DateTime(2026, 11, 19, 15);
+    final usage = _AlarmUsage();
+    void expectSkipped(String reason) => expect(
+      ErrorLog.instance.lines.last,
+      endsWith('alarm.arm_skipped reason=$reason'),
+    );
     var state = <String, Object?>{'armed': false};
     messenger.setMockMethodCallHandler(channel, (call) async {
       if (call.method == 'armClockAlarm') {
         armCalls++;
-        expect(call.arguments['hour'], 7);
-        expect(call.arguments['minute'], 15);
+        if (nativeRefusal != null) return {'reason': nativeRefusal};
         state = {
           'armed': true,
           'mechanism': 'system',
           'time': call.arguments['time'],
         };
-      } else {
-        expect(call.method, 'clockAlarmState');
+      } else if (call.method == 'clockAlarmState') {
+        if (failState) throw PlatformException(code: 'state_failed');
+        if (holdState) await Future<void>.delayed(const Duration(seconds: 5));
       }
       return state;
     });
     addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
 
-    final alarm = ClockAlarm(
-      InMemoryNightRepository(),
-      FakeUsageSource(),
-      () => DateTime(2026, 11, 19, 15),
-    );
-    addTearDown(alarm.dispose);
+    final alarm = ClockAlarm(InMemoryNightRepository(), usage, () => current);
+    await alarm.refresh();
+    expectSkipped('background');
+
     alarm.foreground(true);
+    await alarm.refresh();
+    expectSkipped('busy');
     await Future<void>.delayed(Duration.zero);
+    expectSkipped('outside_evening_window');
+
+    for (final refusal in [
+      'past',
+      'unavailable',
+      'exact_alarm_denied',
+      'notifications_disabled',
+    ]) {
+      nativeRefusal = refusal;
+      await alarm.refresh(manual: true);
+      expectSkipped(refusal);
+    }
+    nativeRefusal = null;
+    failState = true;
     await alarm.refresh(manual: true);
+    expectSkipped('unavailable detail=state_failed');
+    failState = false;
+
     await alarm.refresh(manual: true);
     expect(alarm.time, DateTime(2026, 11, 20, 7, 15));
-    expect(armCalls, 1);
+    expect(ErrorLog.instance.lines.last, contains('alarm.arm local='));
+    await alarm.refresh(manual: true);
+    expectSkipped('already_armed');
+    expect(armCalls, 5);
+
+    await alarm.update(enabled: false);
+    expectSkipped('cancel_failed');
+    state = {};
+    await alarm.refresh();
+    expectSkipped('disabled');
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('clock_alarm_enabled', true);
+    await prefs.remove(SleepWindowPreference.key);
+    await alarm.refresh(manual: true);
+    expectSkipped('no_bedtime');
+
+    current = DateTime(2026, 11, 19, 23);
+    usage.events = [
+      ScreenEvent(
+        type: ScreenEventType.screenNonInteractive,
+        timestamp: DateTime(2026, 11, 19, 20),
+      ),
+      ScreenEvent(
+        type: ScreenEventType.screenInteractive,
+        timestamp: DateTime(2026, 11, 19, 22),
+      ),
+    ];
+    await alarm.refresh();
+    expectSkipped('night_ended');
+
+    usage.events = [];
+    await prefs.setStringList(SleepWindowPreference.key, ['1395', '540']);
+    await prefs.setInt('clock_alarm_latest_minute', 22 * 60);
+    await alarm.refresh();
+    expectSkipped('past');
+
+    holdState = true;
+    await alarm.refresh();
+    expectSkipped('timeout');
+    messenger.setMockMethodCallHandler(channel, null);
+    await alarm.refresh();
+    expectSkipped('missing_plugin');
+    alarm.dispose();
+    await alarm.refresh();
+    expectSkipped('disposed');
   });
+}
+
+class _AlarmUsage extends FakeUsageSource {
+  List<ScreenEvent> events = [];
+
+  @override
+  Future<List<ScreenEvent>> queryEvents(DateTime start, DateTime end) async =>
+      events;
 }
