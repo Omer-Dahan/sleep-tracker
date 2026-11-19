@@ -84,6 +84,7 @@ class ReminderPlanner {
   static const _eveningChannel = AndroidNotificationDetails(
     'evening_reminder',
     'תזכורת שינה',
+    icon: 'ic_notification',
     importance: Importance.high,
     priority: Priority.high,
   );
@@ -91,6 +92,7 @@ class ReminderPlanner {
   static const _morningChannel = AndroidNotificationDetails(
     'morning_summary',
     'סיכום שינה',
+    icon: 'ic_notification',
     importance: Importance.defaultImportance,
     priority: Priority.defaultPriority,
   );
@@ -216,9 +218,13 @@ class ReminderPlanner {
       );
       return TestNotificationResult.sent;
     } on PlatformException catch (error) {
-      ErrorLog.instance.trace('reminder.test_failed', error.code);
+      ErrorLog.instance.trace(
+        'reminder.test_failed',
+        error.toString().replaceAll(RegExp(r'[\r\n]+'), ' '),
+      );
       return TestNotificationResult.failed;
-    } on MissingPluginException {
+    } on MissingPluginException catch (error) {
+      ErrorLog.instance.trace('reminder.test_failed', error.toString());
       return TestNotificationResult.failed;
     }
   }
