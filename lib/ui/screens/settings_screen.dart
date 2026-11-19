@@ -696,6 +696,92 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     }
   }
 
+  Future<void> _pickAlarmCap(ClockAlarm alarm) async {
+    final selected = await showTimePicker(
+      context: context,
+      helpText: 'לא אחרי',
+      initialTime: _timeOfDay(alarm.latestMinute),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
+        child: child!,
+      ),
+    );
+    if (!mounted || selected == null) return;
+    await alarm.update(latestMinute: selected.hour * 60 + selected.minute);
+  }
+
+  Widget _alarmSection(ClockAlarm alarm) {
+    final editable = alarm.ready && !alarm.busy;
+    return _SettingsSection(
+      title: 'שעון מעורר',
+      children: [
+        _choiceRow<int>(
+          'אורך שינה רצוי',
+          alarm.sleepMinutes,
+          {
+            for (final minutes in ClockAlarm.targetMinutes)
+              minutes: '${(minutes / 60).toStringAsFixed(1)} שעות',
+          },
+          editable ? (minutes) => alarm.update(sleepMinutes: minutes) : null,
+        ),
+        _SettingsRow(
+          label: 'לא אחרי',
+          trailing: TextButton(
+            onPressed: editable ? () => _pickAlarmCap(alarm) : null,
+            child: Text(_formatSleepTime(_timeOfDay(alarm.latestMinute))),
+          ),
+        ),
+        _SettingsRow(
+          label: 'הפעל שעון מעורר',
+          subtitle: _alarmStatus(alarm),
+          trailing: Semantics(
+            label: 'הפעל שעון מעורר',
+            child: thinSwitch(
+              context,
+              value: alarm.enabled,
+              onChanged: editable ? (enabled) => alarm.update(enabled: enabled) : null,
+            ),
+          ),
+          actionLabel: alarm.enabled ? 'כוון שעון מעורר עכשיו' : null,
+          onAction: editable ? () => alarm.refresh(manual: true) : null,
+        ),
+      ],
+    );
+  }
+
+  String _alarmStatus(ClockAlarm alarm) {
+    if (alarm.busy || !alarm.ready && alarm.reason == null) {
+      return 'בודק את השעון המעורר…';
+    }
+    if (!alarm.enabled) {
+      return alarm.reason == null || alarm.reason == 'no_pending_alarm'
+          ? 'השעון המעורר כבוי בהגדרות.'
+          : 'השעון כבוי בהגדרות, אבל לא ניתן לאשר שהשעון הקודם בוטל. בדוק באפליקציית השעון.';
+    }
+    final time = alarm.time;
+    final formatted = time == null ? null : _formatSleepTime(TimeOfDay.fromDateTime(time));
+    if (formatted != null && alarm.reason == null) {
+      final hours = const ['שבע', 'שמונה', 'תשע', 'עשר'][alarm.sleepMinutes ~/ 60 - 7];
+      final half = alarm.sleepMinutes % 60 == 0 ? '' : ' וחצי';
+      return switch (alarm.capped) {
+        true => 'השעון יכוון ל-$formatted, לפי השעה שקבעת ב״לא אחרי״.',
+        false => 'השעון יכוון ל-$formatted, $hours שעות$half אחרי תחילת השינה.',
+        null => 'השעון כוון ל-$formatted.',
+      };
+    }
+    return switch (alarm.reason) {
+      'clock_requested' => 'נשלחה בקשה לכוון את השעון ל-$formatted. בדוק באפליקציית השעון.',
+      'past' => 'השעון לא כוון כי שעת היקיצה כבר עברה.',
+      'no_bedtime' => 'השעון לא כוון כי עדיין אין שעת שינה שמורה או נלמדת.',
+      'night_ended' => 'השעון לא כוון כי זוהה שהלילה הסתיים.',
+      'notifications_disabled' => 'השעון לא כוון כי התראות המערכת חסומות.',
+      'exact_alarm_denied' => 'השעון לא כוון כי אין הרשאה לתזמון מדויק.',
+      'unavailable' || 'timeout' || 'foreground_required' =>
+        'לא ניתן לאשר את מצב השעון כרגע.',
+      _ => 'אין שעון מתוזמן. לתזמון אוטומטי, פתח את שקט בין 20:00 ל-02:00.',
+    };
+  }
+
   Widget _appearanceSection(AppearancePreferences appearance) {
     return _SettingsSection(
       title: 'מראה',
@@ -727,6 +813,13 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     String label,
     T value,
     Map<T, String> choices,
+  ) => _choiceRow(label, value, choices, widget.onAppearanceChanged);
+
+  Widget _choiceRow<T extends Object>(
+    String label,
+    T value,
+    Map<T, String> choices,
+    ValueChanged<T>? onChanged,
   ) {
     final theme = Theme.of(context);
     return _SettingsRow(
@@ -743,9 +836,11 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
               for (final MapEntry(key: option, value: name) in choices.entries)
                 DropdownMenuItem(value: option, child: Text(name)),
             ],
-            onChanged: (option) {
-              if (option != null) widget.onAppearanceChanged?.call(option);
-            },
+            onChanged: onChanged == null
+                ? null
+                : (option) {
+                    if (option != null) onChanged(option);
+                  },
           ),
         ),
       ),
@@ -802,33 +897,13 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
             ),
             const SizedBox(height: AppSpacing.xxl),
             _sleepWindowSection(),
-            if (widget.clockAlarm case final alarm?)
+            if (widget.clockAlarm case final alarm?) ...[
+              const SizedBox(height: AppSpacing.xxl),
               ListenableBuilder(
                 listenable: alarm,
-                builder: (context, _) {
-                  final time = alarm.time;
-                  final formatted = time == null ? null : MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(time), alwaysUse24HourFormat: true);
-                  final status = switch ((alarm.mechanism, alarm.reason, formatted)) {
-                    ('system', _, final String hour) => 'כוון ל-$hour באמצעות התראת המערכת.',
-                    ('clock', null, final String hour) => 'כוון ל-$hour בשעון של הטלפון.',
-                    ('clock', _, final String hour) => 'נשלחה בקשה ל-$hour לשעון של הטלפון. אפשר לבדוק אותה באפליקציית השעון.',
-                    (_, 'no_pending_alarm', _) => 'אין כרגע שעון מעורר עתידי שתוזמן משקט.',
-                    (_, 'past', _) => 'השעון לא כוון כי שעת היקיצה כבר עברה.',
-                    (_, 'no_bedtime', _) => 'השעון לא כוון כי עדיין אין שעת שינה שמורה או נלמדת.',
-                    (_, 'night_ended', _) => 'הלילה הסתיים לאחר יותר מ-20 דקות של שימוש בטלפון.',
-                    (_, 'notifications_disabled', _) => 'השעון לא כוון. התראות המערכת חסומות.',
-                    (_, 'exact_alarm_denied', _) => 'השעון לא כוון. אין הרשאה לתזמון מדויק.',
-                    (_, 'unavailable' || 'timeout' || 'foreground_required', _) => 'לא ניתן לאשר את מצב השעון כרגע.',
-                    _ => 'השעון לא כוון. כדי לכוון אותו אוטומטית, פתח את שקט בין 20:00 ל-02:00.',
-                  };
-                  return _SettingsRow(
-                    label: 'שעון מעורר',
-                    subtitle: alarm.busy ? 'בודק את השעון המעורר…' : status,
-                    actionLabel: 'כוון שעון מעורר עכשיו',
-                    onAction: alarm.busy ? null : () => alarm.refresh(manual: true),
-                  );
-                },
+                builder: (context, _) => _alarmSection(alarm),
               ),
+            ],
             const SizedBox(height: AppSpacing.xxl),
             _SettingsSection(
               title: AppStrings.settingsRemindersSection,

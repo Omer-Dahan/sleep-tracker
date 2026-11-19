@@ -43,7 +43,13 @@ class ClockAlarm extends ChangeNotifier {
   static const _channel = MethodChannel('com.omer.sheket/alarm');
   static const _timeout = Duration(seconds: 4);
   static const _label = 'שקט';
-  static const _target = Duration(hours: 8);
+  static const targetMinutes = [420, 450, 480, 510, 540, 570, 600];
+
+  bool enabled = true;
+  int sleepMinutes = 480;
+  int latestMinute = 9 * 60;
+  bool ready = false;
+  bool? capped;
 
   bool busy = false;
   bool _foreground = false;
@@ -80,24 +86,74 @@ class ClockAlarm extends ChangeNotifier {
 
   void _read(Map<String, dynamic> state) {
     final millis = state['time'] as int?;
+    if (millis != time?.millisecondsSinceEpoch) capped = null;
     time = millis == null ? null : DateTime.fromMillisecondsSinceEpoch(millis);
     mechanism = state['mechanism'] as String?;
     reason = state['reason'] as String?;
   }
 
-  Future<void> refresh({bool manual = false}) async {
+  Future<void> refresh({bool manual = false}) => _refresh(manual: manual);
+
+  Future<void> update({bool? enabled, int? sleepMinutes, int? latestMinute}) =>
+      _refresh(
+        manual: enabled == true || time != null,
+        enabled: enabled,
+        sleepMinutes: sleepMinutes,
+        latestMinute: latestMinute,
+      );
+
+  Future<void> _refresh({
+    required bool manual,
+    bool? enabled,
+    int? sleepMinutes,
+    int? latestMinute,
+  }) async {
     if (busy || !_foreground) return;
     _wakeCheck?.cancel();
     _wakeCheck = null;
     busy = true;
     notifyListeners();
     try {
+      final prefs = await SharedPreferences.getInstance().timeout(_timeout);
+      this.enabled = prefs.getBool('clock_alarm_enabled') ?? true;
+      final savedTarget = prefs.getInt('clock_alarm_sleep_minutes');
+      this.sleepMinutes = targetMinutes.contains(savedTarget)
+          ? savedTarget!
+          : 480;
+      final savedLatest = prefs.getInt('clock_alarm_latest_minute');
+      this.latestMinute =
+          savedLatest != null && savedLatest >= 0 && savedLatest < 1440
+          ? savedLatest
+          : 9 * 60;
+      ready = true;
+      if (enabled != null) {
+        await prefs.setBool('clock_alarm_enabled', enabled).timeout(_timeout);
+        this.enabled = enabled;
+      }
+      if (sleepMinutes != null) {
+        await prefs
+            .setInt('clock_alarm_sleep_minutes', sleepMinutes)
+            .timeout(_timeout);
+        this.sleepMinutes = sleepMinutes;
+      }
+      if (latestMinute != null) {
+        await prefs
+            .setInt('clock_alarm_latest_minute', latestMinute)
+            .timeout(_timeout);
+        this.latestMinute = latestMinute;
+      }
+
       _read(await _call('clockAlarmState'));
+      if (!this.enabled) {
+        if (time != null && _foreground && !await _cancel()) {
+          reason = 'cancel_failed';
+        }
+        return;
+      }
       final current = now().toLocal();
       final evening = current.hour >= 20 || current.hour < 2;
       if (!manual && !evening && time == null) return;
 
-      final prefs = await SharedPreferences.getInstance().timeout(_timeout);
       final window = SleepWindowPreference.read(prefs);
       final night = DateTime(
         current.year,
@@ -112,8 +168,7 @@ class ClockAlarm extends ChangeNotifier {
         minute ~/ 60,
         minute % 60,
       );
-      DateTime capFor(DateTime noon) =>
-          window?.boundsFor(noon).ceiling ?? at(noon, 9 * 60);
+      DateTime capFor(DateTime noon) => at(noon, this.latestMinute);
       final anchor = manual && !evening && !current.isBefore(capFor(night))
           ? DateTime(current.year, current.month, current.day, 12)
           : night;
@@ -195,18 +250,24 @@ class ClockAlarm extends ChangeNotifier {
   }
 
   Future<void> _arm(DateTime start, DateTime cap) async {
+    final duration = Duration(minutes: sleepMinutes);
     final target = clockAlarmTarget(
       start: start,
-      target: _target,
+      target: duration,
       cap: cap,
       now: now(),
     );
     final wake = target.time;
     if (wake == null) {
+      if (time != null && _foreground && !await _cancel()) return;
       reason = target.reason;
       return;
     }
-    if (wake == time || !_foreground) return;
+    if (wake == time) {
+      capped = start.add(duration).isAfter(cap);
+      return;
+    }
+    if (!_foreground) return;
     if (time != null && !await _cancel()) return;
     if (!_foreground) return;
     final result = await _call('armClockAlarm', {
@@ -216,6 +277,7 @@ class ClockAlarm extends ChangeNotifier {
       'time': wake.millisecondsSinceEpoch,
     });
     _read(result);
+    if (time == wake) capped = start.add(duration).isAfter(cap);
   }
 
   Future<bool> _cancel() async {
