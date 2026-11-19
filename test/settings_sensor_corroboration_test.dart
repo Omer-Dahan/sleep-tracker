@@ -85,7 +85,16 @@ class _HangingNightRepository extends InMemoryNightRepository {
       hangDisable ? Completer<void>().future : super.disableSensorCorroboration();
 }
 
-bool _switchValue(WidgetTester tester) => (tester.widget(find.byType(Switch).at(3)) as Switch).value;
+Finder get _sensorSwitch => find.descendant(
+    of: find.byType(SensorCorroborationRow), matching: find.byType(Switch));
+
+bool _switchValue(WidgetTester tester) => tester.widget<Switch>(_sensorSwitch).value;
+
+Future<void> _tapSensorSwitch(WidgetTester tester) async {
+  await tester.scrollUntilVisible(_sensorSwitch, 100);
+  await tester.pump();
+  await tester.tap(_sensorSwitch);
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -113,10 +122,10 @@ void main() {
     )));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byType(Switch).at(3));
+    await _tapSensorSwitch(tester);
     await tester.pumpAndSettle();
 
-    expect((tester.widget(find.byType(Switch).at(3)) as Switch).value, isTrue);
+    expect(_switchValue(tester), isTrue);
     expect(find.text(AppStrings.settingsSensorEnabled), findsOneWidget);
     expect(find.text(AppStrings.settingsSensorExplanation), findsNothing);
   });
@@ -130,10 +139,10 @@ void main() {
     )));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byType(Switch).at(3));
+    await _tapSensorSwitch(tester);
     await tester.pumpAndSettle();
 
-    expect((tester.widget(find.byType(Switch).at(3)) as Switch).value, isFalse);
+    expect(_switchValue(tester), isFalse);
     expect(find.text(AppStrings.settingsSensorDenied), findsOneWidget);
   });
 
@@ -147,10 +156,10 @@ void main() {
     )));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byType(Switch).at(3));
+    await _tapSensorSwitch(tester);
     await tester.pumpAndSettle();
 
-    expect((tester.widget(find.byType(Switch).at(3)) as Switch).value, isFalse);
+    expect(_switchValue(tester), isFalse);
     expect(find.text(AppStrings.settingsSensorDenied), findsOneWidget);
   });
 
@@ -163,10 +172,10 @@ void main() {
     )));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byType(Switch).at(3));
+    await _tapSensorSwitch(tester);
     await tester.pumpAndSettle();
 
-    expect((tester.widget(find.byType(Switch).at(3)) as Switch).value, isFalse);
+    expect(_switchValue(tester), isFalse);
     expect(find.text(AppStrings.settingsSensorUnavailable), findsOneWidget);
   });
 
@@ -182,14 +191,14 @@ void main() {
     )));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byType(Switch).at(3));
+    await _tapSensorSwitch(tester);
     await tester.pump();
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
     gate.complete();
     await tester.pumpAndSettle();
 
-    expect((tester.widget(find.byType(Switch).at(3)) as Switch).value, isFalse);
+    expect(_switchValue(tester), isFalse);
     expect(find.text(AppStrings.settingsSensorRequestFailed('Exception: boom')), findsOneWidget);
   });
 
@@ -206,7 +215,7 @@ void main() {
     )));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byType(Switch).at(3));
+    await _tapSensorSwitch(tester);
     await tester.pump();
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
@@ -214,7 +223,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(CircularProgressIndicator), findsNothing);
-    expect((tester.widget(find.byType(Switch).at(3)) as Switch).value, isFalse);
+    expect(_switchValue(tester), isFalse);
     expect(find.text(AppStrings.settingsSensorRequestFailed('timed out')), findsOneWidget);
   });
 
@@ -230,7 +239,7 @@ void main() {
     )));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byType(Switch).at(3));
+    await _tapSensorSwitch(tester);
     await tester.pump();
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
@@ -250,7 +259,7 @@ void main() {
     )));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byType(Switch).at(3));
+    await _tapSensorSwitch(tester);
     await tester.pump();
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
@@ -272,7 +281,7 @@ void main() {
     )));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byType(Switch).at(3));
+    await _tapSensorSwitch(tester);
     await tester.pump();
     await tester.pump(sensorWatchdogTimeout + const Duration(seconds: 2));
     await tester.pumpAndSettle();
@@ -293,7 +302,7 @@ void main() {
     )));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byType(Switch).at(3));
+    await _tapSensorSwitch(tester);
     await tester.pump();
     await tester.pump(shortPermissionCap);
     await tester.pumpAndSettle();
@@ -319,11 +328,11 @@ void main() {
       sensorSource: FakeSensorSource(),
     )));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(Switch).at(3));
+    await _tapSensorSwitch(tester);
     await tester.pumpAndSettle();
     expect(_switchValue(tester), isTrue);
 
-    await tester.tap(find.byType(Switch).at(3));
+    await _tapSensorSwitch(tester);
     await tester.pump();
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
 

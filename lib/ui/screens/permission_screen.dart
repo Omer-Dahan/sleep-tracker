@@ -1,4 +1,13 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../../core/error_log.dart';
+import '../../core/reminder_planner.dart';
+import '../../data/night_repository.dart';
 
 import '../../core/usage_source.dart';
 import '../strings.dart';
@@ -7,7 +16,11 @@ import '../strings.dart';
 /// granted; otherwise shows an explanation screen with a button to open the
 /// system settings, re-checking whenever the app resumes.
 class UsagePermissionGate extends StatefulWidget {
-  const UsagePermissionGate({super.key, required this.usageSource, required this.child});
+  const UsagePermissionGate({
+    super.key,
+    required this.usageSource,
+    required this.child,
+  });
 
   final UsageSource usageSource;
   final Widget child;
@@ -16,7 +29,8 @@ class UsagePermissionGate extends StatefulWidget {
   State<UsagePermissionGate> createState() => _UsagePermissionGateState();
 }
 
-class _UsagePermissionGateState extends State<UsagePermissionGate> with WidgetsBindingObserver {
+class _UsagePermissionGateState extends State<UsagePermissionGate>
+    with WidgetsBindingObserver {
   bool? _granted;
 
   @override
@@ -63,10 +77,91 @@ class _UsagePermissionGateState extends State<UsagePermissionGate> with WidgetsB
   }
 }
 
-class _PermissionExplanation extends StatelessWidget {
-  const _PermissionExplanation({required this.onOpenSettings});
+class ReminderPermissionGate extends StatefulWidget {
+  const ReminderPermissionGate({
+    super.key,
+    required this.nightRepository,
+    required this.child,
+  });
 
-  final Future<void> Function() onOpenSettings;
+  final NightRepository nightRepository;
+  final Widget child;
+
+  @override
+  State<ReminderPermissionGate> createState() => _ReminderPermissionGateState();
+}
+
+class _ReminderPermissionGateState extends State<ReminderPermissionGate> {
+  late final Future<SharedPreferences> _preferences;
+  bool _requesting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (Platform.isAndroid) _preferences = SharedPreferences.getInstance();
+  }
+
+  Future<void> _request(SharedPreferences prefs) async {
+    setState(() => _requesting = true);
+    await prefs.setBool(ReminderPlanner.permissionAskedKey, true);
+    final planner = ReminderPlanner(
+      nightRepository: widget.nightRepository,
+      notifications: FlutterLocalNotificationsPlugin(),
+      prefs: prefs,
+    );
+    try {
+      await planner.requestPermissions();
+    } on PlatformException catch (error) {
+      ErrorLog.instance.trace('reminder.permission_failed', error.code);
+    } finally {
+      if (mounted) setState(() => _requesting = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!Platform.isAndroid) return widget.child;
+    return FutureBuilder<SharedPreferences>(
+      future: _preferences,
+      builder: (context, snapshot) {
+        final prefs = snapshot.data;
+        if (prefs == null) {
+          return const Scaffold(
+            body: Center(child: CircularProgressIndicator()),
+          );
+        }
+        if (!_requesting &&
+            prefs.getBool(ReminderPlanner.permissionAskedKey) == true) {
+          return widget.child;
+        }
+        return _PermissionExplanation(
+          icon: Icons.notifications_outlined,
+          title: 'התראות משקט',
+          body:
+              'שקט שולחת תזכורת לפני השינה וסיכום אחרי היקיצה. '
+              'כדי שהן יגיעו בזמן, צריך לאפשר התראות ותזמון מדויק.',
+          buttonLabel: 'המשך להרשאות',
+          onOpenSettings: _requesting ? null : () => _request(prefs),
+        );
+      },
+    );
+  }
+}
+
+class _PermissionExplanation extends StatelessWidget {
+  const _PermissionExplanation({
+    required this.onOpenSettings,
+    this.icon = Icons.bedtime_outlined,
+    this.title = AppStrings.permissionTitle,
+    this.body = AppStrings.permissionBody,
+    this.buttonLabel = AppStrings.permissionOpenSettings,
+  });
+
+  final Future<void> Function()? onOpenSettings;
+  final IconData icon;
+  final String title;
+  final String body;
+  final String buttonLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -79,24 +174,25 @@ class _PermissionExplanation extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.center,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Icon(Icons.bedtime_outlined, size: 48, color: Theme.of(context).colorScheme.primary),
+              Icon(
+                icon,
+                size: 48,
+                color: Theme.of(context).colorScheme.primary,
+              ),
               const SizedBox(height: 16),
               Text(
-                AppStrings.permissionTitle,
+                title,
                 style: textTheme.headlineMedium,
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 12),
               Text(
-                AppStrings.permissionBody,
+                body,
                 style: textTheme.bodyLarge,
                 textAlign: TextAlign.center,
               ),
               const SizedBox(height: 24),
-              FilledButton(
-                onPressed: onOpenSettings,
-                child: const Text(AppStrings.permissionOpenSettings),
-              ),
+              FilledButton(onPressed: onOpenSettings, child: Text(buttonLabel)),
             ],
           ),
         ),

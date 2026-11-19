@@ -81,8 +81,11 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   ReminderPlanner? _planner;
   bool _eveningEnabled = true;
   bool _morningEnabled = true;
-  String? _eveningTimeLabel;
-  String? _eveningDenialReason;
+  ReminderStatus? _eveningStatus;
+  ReminderStatus? _morningStatus;
+  bool _updatingReminders = false;
+  bool _sendingTestNotification = false;
+  TestNotificationResult? _testNotificationResult;
   bool _exporting = false;
   bool _exportingLog = false;
   bool _sensorCorroborationEnabled = false;
@@ -258,6 +261,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       _checkPermission();
+      _updateReminders();
       _checkHealthWriteState();
       _syncHealthWritesIfEnabled();
     }
@@ -406,32 +410,106 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       notifications: notifications,
       prefs: prefs,
     );
-    // Re-establish the schedule on every app start since Android drops exact
-    // alarms across process restarts and reboots. This must never prompt:
-    // only the user flipping the switch (_setEveningEnabled) may do that.
-    await planner.restoreEvening();
-    final eveningTimeLabel = await planner.eveningReminderTimeLabel();
+    if (!mounted) return;
+    _planner = planner;
+    await _updateReminders((planner) => planner.restoreEvening());
+  }
+
+  Future<void> _updateReminders([
+    Future<void> Function(ReminderPlanner)? change,
+  ]) async {
+    final planner = _planner;
+    if (planner == null || _updatingReminders) return;
+    setState(() => _updatingReminders = true);
+    try {
+      if (change != null) {
+        await change(planner);
+      } else if ((await planner.status(morning: false)).state ==
+          ReminderState.unscheduled) {
+        await planner.restoreEvening();
+      }
+      final morning = await planner.status(morning: true);
+      if (morning.state == ReminderState.unscheduled) {
+        final now = DateTime.now();
+        final today = DateTime(now.year, now.month, now.day);
+        final events = await widget.usageSource.queryEvents(
+          today.subtract(const Duration(hours: 12)),
+          today.add(const Duration(hours: 12)),
+        );
+        await planner.handleScreenEvents(events);
+      }
+    } on PlatformException catch (error) {
+      ErrorLog.instance.trace('reminder.refresh_failed', error.code);
+    } finally {
+      final evening = await planner.status(morning: false);
+      final morning = await planner.status(morning: true);
+      if (mounted) {
+        setState(() {
+          _eveningEnabled = planner.eveningEnabled;
+          _morningEnabled = planner.morningEnabled;
+          _eveningStatus = evening;
+          _morningStatus = morning;
+          _updatingReminders = false;
+        });
+      }
+    }
+  }
+
+  Future<void> _openReminderSettings(ReminderState state) async {
+    try {
+      await _planner?.openSystemSettings(state);
+    } on PlatformException catch (error) {
+      ErrorLog.instance.trace('reminder.settings_failed', error.code);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('לא ניתן לפתוח את הגדרות המכשיר.')),
+        );
+      }
+    }
+  }
+
+  Future<void> _sendTestNotification() async {
+    final planner = _planner;
+    if (planner == null || _sendingTestNotification) return;
+    setState(() => _sendingTestNotification = true);
+    final result = await planner.showTestNotification();
     if (!mounted) return;
     setState(() {
-      _planner = planner;
-      _eveningEnabled = planner.eveningEnabled;
-      _morningEnabled = planner.morningEnabled;
-      _eveningDenialReason = planner.eveningPermissionDenialReason;
-      _eveningTimeLabel = eveningTimeLabel;
+      _sendingTestNotification = false;
+      _testNotificationResult = result;
     });
   }
 
-  Future<void> _setEveningEnabled(bool value) async {
-    final planner = _planner;
-    if (planner == null) return;
-    await planner.setEveningEnabled(value);
-    final eveningTimeLabel = await planner.eveningReminderTimeLabel();
-    if (!mounted) return;
-    setState(() {
-      _eveningEnabled = planner.eveningEnabled;
-      _eveningDenialReason = planner.eveningPermissionDenialReason;
-      _eveningTimeLabel = eveningTimeLabel;
-    });
+  Widget _reminderRow({required bool morning}) {
+    final status = morning ? _morningStatus : _eveningStatus;
+    final (subtitle, action) = switch (status?.state) {
+      null => ('בודקים את מצב התזכורת…', null),
+      ReminderState.off => ('כבויה', null),
+      ReminderState.scheduled =>
+        ('פעילה ומתוזמנת לשעה ${_clockLabel(status!.time!)}', null),
+      ReminderState.unscheduled =>
+        (morning ? 'פעיל, ללא תזמון כרגע' : 'פעילה, ללא תזמון כרגע', null),
+      ReminderState.notificationsDisabled =>
+        ('חסומה: ההתראות כבויות במכשיר', 'פתיחת הגדרות ההתראות'),
+      ReminderState.exactAlarmDenied =>
+        ('חסומה: אין הרשאה לתזמון מדויק', 'פתיחת הגדרות תזמון מדויק'),
+      ReminderState.unavailable => ('לא ניתן לבדוק את מצב התזכורת', null),
+    };
+    return _SettingsRow(
+      label: morning ? AppStrings.settingsMorningReminder : AppStrings.settingsEveningReminder,
+      subtitle: subtitle,
+      actionLabel: action,
+      onAction: action == null ? null : () => _openReminderSettings(status!.state),
+      trailing: thinSwitch(
+        context,
+        value: morning ? _morningEnabled : _eveningEnabled,
+        onChanged: _planner == null || _updatingReminders
+            ? null
+            : (value) => _updateReminders((planner) => morning
+                ? planner.setMorningEnabled(value)
+                : planner.setEveningEnabled(value)),
+      ),
+    );
   }
 
   static String _clockLabel(DateTime local) =>
@@ -539,30 +617,21 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
             _SettingsSection(
               title: AppStrings.settingsRemindersSection,
               children: [
+                _reminderRow(morning: false),
+                _reminderRow(morning: true),
                 _SettingsRow(
-                  label: AppStrings.settingsEveningReminder,
-                  subtitle: _eveningEnabled
-                      ? _eveningTimeLabel
-                      : _eveningDenialReason,
-                  trailing: thinSwitch(
-                    context,
-                    value: _eveningEnabled,
-                    onChanged: _planner == null ? null : _setEveningEnabled,
-                  ),
-                ),
-                _SettingsRow(
-                  label: AppStrings.settingsMorningReminder,
-                  subtitle: AppStrings.settingsMorningTimeLabel,
-                  trailing: thinSwitch(
-                    context,
-                    value: _morningEnabled,
-                    onChanged: _planner == null
-                        ? null
-                        : (value) async {
-                            setState(() => _morningEnabled = value);
-                            await _planner!.setMorningEnabled(value);
-                          },
-                  ),
+                  label: 'בדיקת ערוץ תזכורת השינה',
+                  subtitle: switch (_testNotificationResult) {
+                    null => 'הבדיקה שולחת התראה מיידית.',
+                    TestNotificationResult.sent => 'התראת הבדיקה נשלחה.',
+                    TestNotificationResult.notificationsDisabled =>
+                      'התראת הבדיקה לא נשלחה: ההתראות כבויות במכשיר.',
+                    TestNotificationResult.failed => 'שליחת התראת הבדיקה נכשלה.',
+                  },
+                  actionLabel: 'שלח התראת בדיקה עכשיו',
+                  onAction: _planner == null || _sendingTestNotification
+                      ? null
+                      : _sendTestNotification,
                 ),
               ],
             ),

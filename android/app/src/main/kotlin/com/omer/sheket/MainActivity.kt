@@ -4,6 +4,7 @@ import android.app.AppOpsManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -172,6 +173,29 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 else -> result.notImplemented()
+            }
+        }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "sheket/reminders").setMethodCallHandler { call, result ->
+            val appUri = Uri.fromParts("package", packageName, null)
+            val intent = when (call.method) {
+                "openNotificationSettings" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                } else {
+                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, appUri)
+                }
+                "openExactAlarmSettings" -> Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, appUri)
+                else -> {
+                    result.notImplemented()
+                    return@setMethodCallHandler
+                }
+            }
+            try {
+                startActivity(intent)
+                result.success(null)
+            } catch (e: Exception) {
+                NativeErrorLog.record(this, "MainActivity", e)
+                result.error("reminder_settings_failed", e.message, null)
             }
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, healthChannelName).setMethodCallHandler { call, result ->

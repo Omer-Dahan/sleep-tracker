@@ -217,7 +217,11 @@ void main() {
     await tester.tap(find.byType(Switch).first);
     await tester.pump();
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
-    expect(find.byType(Switch), findsNWidgets(3));
+    final healthRow = find.ancestor(
+      of: find.text(AppStrings.settingsHealthWriteToggle),
+      matching: find.byType(InkWell),
+    ).first;
+    expect(find.descendant(of: healthRow, matching: find.byType(Switch)), findsNothing);
 
     // No switch is rendered while busy, so there is nothing to tap again.
     expect(calls, hasLength(1));

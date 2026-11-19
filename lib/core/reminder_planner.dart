@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -5,6 +6,7 @@ import 'package:timezone/data/latest.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
 import '../data/night_repository.dart';
+import 'error_log.dart';
 import 'learned_bedtime.dart';
 import 'models.dart';
 import 'sleep_algorithm.dart';
@@ -12,7 +14,8 @@ import 'sleep_algorithm.dart';
 /// Hebrew copy for the evening and morning sleep reminders.
 class ReminderCopy {
   static const eveningTitle = 'כבר כמעט זמן לישון';
-  static const eveningBody = 'עוד חצי שעה השעה שבה את/ה הולכ/ת לישון בדרך כלל. כבה את המסך ותן לעצמך להירדם.';
+  static const eveningBody =
+      'עוד חצי שעה השעה שבה את/ה הולכ/ת לישון בדרך כלל. כבה את המסך ותן לעצמך להירדם.';
   static const morningTitle = 'בוקר טוב';
 
   static String morningBody(Duration sleepDuration) {
@@ -21,6 +24,19 @@ class ReminderCopy {
     return 'ישנת הלילה $hours שעות ו-$minutes דקות.';
   }
 }
+
+enum ReminderState {
+  off,
+  scheduled,
+  unscheduled,
+  notificationsDisabled,
+  exactAlarmDenied,
+  unavailable,
+}
+
+typedef ReminderStatus = ({ReminderState state, DateTime? time});
+
+enum TestNotificationResult { sent, notificationsDisabled, failed }
 
 /// Plans and schedules the evening bedtime reminder and the morning sleep
 /// summary, learning the evening reminder's time from recent nights.
@@ -54,12 +70,9 @@ class ReminderPlanner {
 
   static bool _tzDatabaseInitialized = false;
 
-  static const _permissionDenialMessage =
-      'לא ניתן להפעיל את התזכורת בלי אישור להתראות ולהתראות מדויקות במכשיר.';
-
-  /// Hebrew line explaining why the evening reminder could not be enabled,
-  /// set when the user refuses the required permissions. Null otherwise.
-  String? eveningPermissionDenialReason;
+  static const permissionAskedKey = 'reminder_permission_asked';
+  static const _settingsChannel = MethodChannel('sheket/reminders');
+  static const _testNotificationId = 1004;
 
   static const fallbackBedtime = Duration(hours: 22, minutes: 45);
   static const eveningLeadTime = Duration(minutes: 30);
@@ -86,27 +99,8 @@ class ReminderPlanner {
 
   bool get morningEnabled => _prefs.getBool(_morningEnabledKey) ?? true;
 
-  /// Toggle backing settings expose to the user. Turning the evening
-  /// reminder on requests the notification and exact-alarm permissions
-  /// first; if the user refuses either, the toggle is left off and
-  /// [eveningPermissionDenialReason] explains why in Hebrew.
   Future<void> setEveningEnabled(bool value) async {
-    if (!value) {
-      await _prefs.setBool(_eveningEnabledKey, false);
-      await _notifications.cancel(eveningNotificationId);
-      await _notifications.cancel(snoozeNotificationId);
-      return;
-    }
-
-    final granted = await requestPermissions();
-    if (!granted) {
-      await _prefs.setBool(_eveningEnabledKey, false);
-      eveningPermissionDenialReason = _permissionDenialMessage;
-      return;
-    }
-
-    eveningPermissionDenialReason = null;
-    await _prefs.setBool(_eveningEnabledKey, true);
+    await _prefs.setBool(_eveningEnabledKey, value);
     await scheduleEvening();
   }
 
@@ -114,35 +108,119 @@ class ReminderPlanner {
     await _prefs.setBool(_morningEnabledKey, value);
     if (!value) {
       await _notifications.cancel(morningNotificationId);
+      await _prefs.remove(_lastMorningDateKey);
     }
   }
 
-  /// Whether the notification and exact-alarm permissions the evening
-  /// reminder needs are already granted, without prompting the user.
-  /// No-ops (returning true) on platforms without an Android implementation.
-  Future<bool> hasPermissions() async {
-    final android = _notifications
-        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+  AndroidFlutterLocalNotificationsPlugin? get _android => _notifications
+      .resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin
+      >();
+
+  Future<bool> _notificationsEnabled(AndroidNotificationDetails channel) async {
+    final android = _android;
     if (android == null) return true;
-    final notificationsEnabled = await android.areNotificationsEnabled() ?? false;
-    final exactAlarmsEnabled = await android.canScheduleExactNotifications() ?? false;
-    return notificationsEnabled && exactAlarmsEnabled;
+    if (await android.areNotificationsEnabled() != true) return false;
+    final channels = await android.getNotificationChannels();
+    return !(channels?.any(
+          (entry) =>
+              entry.id == channel.channelId &&
+              entry.importance == Importance.none,
+        ) ??
+        false);
   }
 
-  /// Re-establishes the evening reminder from the stored preference without
-  /// ever prompting the user: schedules it when already permitted, or turns
-  /// it off and records [eveningPermissionDenialReason] when not. Intended
-  /// for app start, where [setEveningEnabled]'s permission prompts would be
-  /// unexpected.
-  Future<void> restoreEvening() async {
-    if (!eveningEnabled) return;
-    if (await hasPermissions()) {
-      eveningPermissionDenialReason = null;
-      await scheduleEvening();
-      return;
+  Future<ReminderState?> _blockedBy(AndroidNotificationDetails channel) async {
+    if (!await _notificationsEnabled(channel)) {
+      return ReminderState.notificationsDisabled;
     }
-    await _prefs.setBool(_eveningEnabledKey, false);
-    eveningPermissionDenialReason = _permissionDenialMessage;
+    final android = _android;
+    if (android != null &&
+        await android.canScheduleExactNotifications() != true) {
+      return ReminderState.exactAlarmDenied;
+    }
+    return null;
+  }
+
+  Future<ReminderStatus> status({required bool morning}) async {
+    if (!(morning ? morningEnabled : eveningEnabled)) {
+      return (state: ReminderState.off, time: null);
+    }
+    try {
+      final blocked = await _blockedBy(
+        morning ? _morningChannel : _eveningChannel,
+      );
+      if (blocked != null) return (state: blocked, time: null);
+
+      final pending = await _notifications.pendingNotificationRequests();
+      for (final id
+          in morning
+              ? [morningNotificationId]
+              : [snoozeNotificationId, eveningNotificationId]) {
+        if (!pending.any((request) => request.id == id)) continue;
+        final saved = _prefs.getInt(_scheduleTimeKey(id));
+        if (saved == null) continue;
+        var time = DateTime.fromMillisecondsSinceEpoch(saved);
+        if (id == eveningNotificationId) {
+          final now = DateTime.now();
+          time = DateTime(now.year, now.month, now.day, time.hour, time.minute);
+          if (!time.isAfter(now)) {
+            time = DateTime(
+              now.year,
+              now.month,
+              now.day + 1,
+              time.hour,
+              time.minute,
+            );
+          }
+        }
+        if (time.isAfter(DateTime.now())) {
+          return (state: ReminderState.scheduled, time: time);
+        }
+      }
+      return (state: ReminderState.unscheduled, time: null);
+    } on PlatformException catch (error) {
+      ErrorLog.instance.trace('reminder.status_failed', error.code);
+      return (state: ReminderState.unavailable, time: null);
+    } on MissingPluginException {
+      return (state: ReminderState.unavailable, time: null);
+    }
+  }
+
+  Future<void> restoreEvening() async {
+    if (eveningEnabled) await scheduleEvening();
+  }
+
+  Future<void> openSystemSettings(ReminderState state) async {
+    final method = switch (state) {
+      ReminderState.notificationsDisabled => 'openNotificationSettings',
+      ReminderState.exactAlarmDenied => 'openExactAlarmSettings',
+      ReminderState.off ||
+      ReminderState.scheduled ||
+      ReminderState.unscheduled ||
+      ReminderState.unavailable => null,
+    };
+    if (method != null) await _settingsChannel.invokeMethod<void>(method);
+  }
+
+  Future<TestNotificationResult> showTestNotification() async {
+    try {
+      if (!await _notificationsEnabled(_eveningChannel)) {
+        return TestNotificationResult.notificationsDisabled;
+      }
+      await _notifications.show(
+        _testNotificationId,
+        'התראת בדיקה',
+        'זוהי התראת בדיקה בערוץ תזכורת השינה של שקט.',
+        const NotificationDetails(android: _eveningChannel),
+      );
+      return TestNotificationResult.sent;
+    } on PlatformException catch (error) {
+      ErrorLog.instance.trace('reminder.test_failed', error.code);
+      return TestNotificationResult.failed;
+    } on MissingPluginException {
+      return TestNotificationResult.failed;
+    }
   }
 
   /// Requests the runtime permissions the reminders need: POST_NOTIFICATIONS
@@ -151,21 +229,15 @@ class ReminderPlanner {
   /// without an Android implementation.
   Future<bool> requestPermissions() async {
     final android = _notifications
-        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+        .resolvePlatformSpecificImplementation<
+          AndroidFlutterLocalNotificationsPlugin
+        >();
     if (android == null) return true;
-    final notificationsGranted = await android.requestNotificationsPermission() ?? false;
-    final exactAlarmsGranted = await android.requestExactAlarmsPermission() ?? false;
+    final notificationsGranted =
+        await android.requestNotificationsPermission() ?? false;
+    final exactAlarmsGranted =
+        await android.requestExactAlarmsPermission() ?? false;
     return notificationsGranted && exactAlarmsGranted;
-  }
-
-  /// The evening reminder's next scheduled time of day, formatted in
-  /// Hebrew for display next to the settings toggle.
-  Future<String> eveningReminderTimeLabel() async {
-    final bedtime = await learnedBedtime();
-    final reminderTimeOfDay = _normalizeTimeOfDay(bedtime - eveningLeadTime);
-    final hours = reminderTimeOfDay.inHours.toString().padLeft(2, '0');
-    final minutes = reminderTimeOfDay.inMinutes.remainder(60).toString().padLeft(2, '0');
-    return 'התזכורת הבאה בשעה $hours:$minutes';
   }
 
   /// The learned average bedtime, as a time-of-day [Duration] since
@@ -189,38 +261,35 @@ class ReminderPlanner {
   /// Schedules (or reschedules) the evening reminder for its next
   /// occurrence. A no-op when the user has disabled it.
   Future<void> scheduleEvening() async {
-    await _ensureLocalTimeZone();
     await _notifications.cancel(eveningNotificationId);
     await _notifications.cancel(snoozeNotificationId);
-    if (!eveningEnabled) return;
+    if (!eveningEnabled || await _blockedBy(_eveningChannel) != null) return;
 
+    await _ensureLocalTimeZone();
     final bedtime = await learnedBedtime();
     final reminderTimeOfDay = _normalizeTimeOfDay(bedtime - eveningLeadTime);
 
-    await _notifications.zonedSchedule(
+    await _schedule(
       eveningNotificationId,
       ReminderCopy.eveningTitle,
       ReminderCopy.eveningBody,
       _nextOccurrence(reminderTimeOfDay),
-      const NotificationDetails(android: _eveningChannel),
-      uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
-      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
-      matchDateTimeComponents: DateTimeComponents.time,
+      _eveningChannel,
+      repeatDaily: true,
     );
   }
 
   /// Snoozes the evening reminder by [snoozeDuration], re-firing it once.
   Future<void> snoozeEvening() async {
+    if (!eveningEnabled || await _blockedBy(_eveningChannel) != null) return;
     await _ensureLocalTimeZone();
     await _notifications.cancel(eveningNotificationId);
-    await _notifications.zonedSchedule(
+    await _schedule(
       snoozeNotificationId,
       ReminderCopy.eveningTitle,
       ReminderCopy.eveningBody,
       _toTz(DateTime.now().add(snoozeDuration)),
-      const NotificationDetails(android: _eveningChannel),
-      uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
-      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+      _eveningChannel,
     );
   }
 
@@ -229,25 +298,73 @@ class ReminderPlanner {
   /// night's duration. A no-op if already scheduled for this calendar day,
   /// if there is no recorded night yet, or if disabled by the user.
   Future<void> onFirstUnlock(DateTime unlockAt) async {
-    if (!morningEnabled) return;
+    final scheduledAt = unlockAt.add(morningDelay);
+    if (!morningEnabled || await _blockedBy(_morningChannel) != null) return;
     await _ensureLocalTimeZone();
 
-    final dayKey = DateTime(unlockAt.year, unlockAt.month, unlockAt.day).toIso8601String();
+    final dayKey = DateTime(
+      unlockAt.year,
+      unlockAt.month,
+      unlockAt.day,
+    ).toIso8601String();
     if (_prefs.getString(_lastMorningDateKey) == dayKey) return;
 
     final latest = await _nightRepository.latestNight();
     if (latest == null) return;
 
-    await _prefs.setString(_lastMorningDateKey, dayKey);
-    await _notifications.zonedSchedule(
+    final scheduled = await _schedule(
       morningNotificationId,
       ReminderCopy.morningTitle,
       ReminderCopy.morningBody(latest.duration),
-      _toTz(unlockAt.add(morningDelay)),
-      const NotificationDetails(android: _morningChannel),
-      uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
-      androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+      _toTz(scheduledAt),
+      _morningChannel,
     );
+    if (scheduled) await _prefs.setString(_lastMorningDateKey, dayKey);
+  }
+
+  static String _scheduleTimeKey(int id) => 'reminder_schedule_time_$id';
+
+  Future<bool> _schedule(
+    int id,
+    String title,
+    String body,
+    tz.TZDateTime time,
+    AndroidNotificationDetails channel, {
+    bool repeatDaily = false,
+  }) async {
+    try {
+      await _notifications.zonedSchedule(
+        id,
+        title,
+        body,
+        time,
+        NotificationDetails(android: channel),
+        uiLocalNotificationDateInterpretation:
+            UILocalNotificationDateInterpretation.absoluteTime,
+        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+        matchDateTimeComponents: repeatDaily ? DateTimeComponents.time : null,
+      );
+    } on PlatformException catch (error) {
+      ErrorLog.instance.trace(
+        'reminder.schedule_failed',
+        'id=$id local=$time error=${error.code}',
+      );
+      return false;
+    }
+    await _prefs.setInt(_scheduleTimeKey(id), time.millisecondsSinceEpoch);
+    try {
+      final pending = await _notifications.pendingNotificationRequests();
+      ErrorLog.instance.trace(
+        'reminder.schedule',
+        'id=$id local=$time pending=${pending.length}',
+      );
+    } on PlatformException catch (error) {
+      ErrorLog.instance.trace(
+        'reminder.schedule',
+        'id=$id local=$time pending_error=${error.code}',
+      );
+    }
+    return true;
   }
 
   /// Looks for a completed sleep window in [events] (the same screen/keyguard

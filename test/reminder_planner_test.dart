@@ -290,19 +290,21 @@ void main() {
 
       expect(calls.any((c) => c.method == 'zonedSchedule'), isTrue);
       expect(planner.eveningEnabled, isTrue);
-      expect(planner.eveningPermissionDenialReason, isNull);
       expect(calls.any((c) => c.method == 'requestNotificationsPermission'), isFalse);
       expect(calls.any((c) => c.method == 'requestExactAlarmsPermission'), isFalse);
     });
 
-    test('disables and records the denial reason without prompting when a permission is missing', () async {
+    test('preserves stored true and exposes the blocked reason without prompting', () async {
+      SharedPreferences.setMockInitialValues({'reminder_evening_enabled': true});
       final calls = _mockNotificationChannel(exactAlarmsEnabled: false);
       final planner = await makePlanner(InMemoryNightRepository());
 
       await planner.restoreEvening();
 
-      expect(planner.eveningEnabled, isFalse);
-      expect(planner.eveningPermissionDenialReason, isNotNull);
+      expect(planner.eveningEnabled, isTrue);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getBool('reminder_evening_enabled'), isTrue);
+      expect((await planner.status(morning: false)).state, ReminderState.exactAlarmDenied);
       expect(calls.any((c) => c.method == 'zonedSchedule'), isFalse);
       expect(calls.any((c) => c.method == 'requestNotificationsPermission'), isFalse);
       expect(calls.any((c) => c.method == 'requestExactAlarmsPermission'), isFalse);
