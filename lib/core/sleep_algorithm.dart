@@ -1,3 +1,4 @@
+import 'error_log.dart';
 import 'models.dart';
 
 /// A candidate sleep window: the screen-off span from the moment the screen
@@ -95,26 +96,86 @@ List<SleepWindow> _rawSegments(List<ScreenEvent> events) {
   return segments;
 }
 
-bool _startsInNightWindow(DateTime start) {
-  final hour = start.toLocal().hour;
-  return hour >= 20 || hour < 4;
-}
+const _fallbackEarliestStart = Duration(hours: 21);
+const _bedtimeLead = Duration(minutes: 60);
 
-/// Finds the best sleep window among the given screen events: the longest
-/// SCREEN_OFF to SCREEN_ON gap that starts between 20:00 and 04:00 local
-/// time and lasts at least 3 hours. Returns null if no segment qualifies.
-SleepWindow? findSleepWindow(List<ScreenEvent> events) {
-  final candidates = _rawSegments(events).where(
-    (segment) =>
-        _startsInNightWindow(segment.start) &&
-        segment.duration >= _minSleepDuration,
-  );
+/// Finds the longest overnight screen-off window that still spans at least
+/// three hours after applying the bedtime floor.
+SleepWindow? findSleepWindow(
+  List<ScreenEvent> events, {
+  Duration? learnedBedtime,
+}) {
+  final earliestStart = learnedBedtime == null
+      ? _fallbackEarliestStart
+      : learnedBedtime - _bedtimeLead;
+
+  final floorMinutes = earliestStart.inMinutes % (24 * 60);
 
   SleepWindow? best;
-  for (final candidate in candidates) {
-    if (best == null || candidate.duration > best.duration) {
-      best = candidate;
+  SleepWindow? original;
+  for (final candidate in _rawSegments(events)) {
+    if (candidate.duration < _minSleepDuration ||
+        (original != null && candidate.duration <= original.duration)) {
+      continue;
     }
+
+    final local = candidate.start.toLocal();
+    if (local.hour >= 4 && local.hour < 12) continue;
+    final floor = DateTime(
+      local.year,
+      local.month,
+      local.day - (local.hour < 12 ? 1 : 0) + (floorMinutes < 12 * 60 ? 1 : 0),
+      floorMinutes ~/ 60,
+      floorMinutes % 60,
+    );
+    final window = candidate.start.isBefore(floor)
+        ? _trimStart(candidate, floor, events)
+        : candidate;
+    final startHour = window.start.toLocal().hour;
+    if ((startHour >= 4 && startHour < 12) ||
+        window.duration < _minSleepDuration) {
+      continue;
+    }
+
+    best = window;
+    original = candidate;
+  }
+
+  if (best != null && best.start != original!.start) {
+    ErrorLog.instance.trace(
+      'sleep.start.trim',
+      'original_start=${original.start.toLocal().toIso8601String()} '
+          'trimmed_start=${best.start.toLocal().toIso8601String()}',
+    );
   }
   return best;
+}
+
+SleepWindow _trimStart(
+  SleepWindow window,
+  DateTime floor,
+  List<ScreenEvent> events,
+) {
+  DateTime? firstOff;
+  for (final event in events) {
+    final at = event.timestamp;
+    if (event.type == ScreenEventType.screenNonInteractive &&
+        !at.isBefore(floor) &&
+        at.isBefore(window.end) &&
+        (firstOff == null || at.isBefore(firstOff))) {
+      firstOff = at;
+    }
+  }
+
+  // With no later screen-off, the floor can fall inside an uninterrupted span.
+  final start = firstOff ?? floor;
+  final segments = [
+    for (final segment in window.segments)
+      if (segment.end.isAfter(start))
+        SleepWindow(
+          start: segment.start.isBefore(start) ? start : segment.start,
+          end: segment.end,
+        ),
+  ];
+  return SleepWindow(start: start, end: window.end, segments: segments);
 }

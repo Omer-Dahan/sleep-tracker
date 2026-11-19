@@ -91,6 +91,7 @@ void main() {
     () async {
       final day = DateTime(2026, 1, 2);
       final start = DateTime(2026, 1, 1, 20);
+      final trimmedStart = DateTime(2026, 1, 1, 21);
       final firstOn = DateTime(2026, 1, 2, 0);
       final lastOn = firstOn.add(const Duration(minutes: 1));
       for (final shutdown in [true, false]) {
@@ -130,10 +131,11 @@ void main() {
           now: day,
         );
         final night = (await repository.latestNight())!;
-        expect(night.startUtc, start.toUtc());
+        expect(night.startUtc, trimmedStart.toUtc());
         expect(night.endUtc, lastOn.toUtc());
         final segments = await repository.segmentsForNight(night.id!);
         expect(segments, hasLength(1));
+        expect(segments.single.startUtc.toUtc(), trimmedStart.toUtc());
         expect(segments.single.endUtc.toUtc(), firstOn.toUtc());
       }
     },
@@ -221,7 +223,7 @@ void main() {
         timestamp: end.toUtc(),
       ),
     ]);
-    expect(window?.start, start.toUtc());
+    expect(window?.start, DateTime(2026, 1, 2, 21));
   });
 
   test('UTC inputs use local sleep dates at 23:59, 00:01 and noon', () async {

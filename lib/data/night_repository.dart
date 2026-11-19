@@ -4,6 +4,7 @@ import 'package:sqflite/sqflite.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/error_log.dart';
+import '../core/learned_bedtime.dart';
 import '../core/models.dart';
 import '../core/sensor_source.dart';
 import '../core/sleep_algorithm.dart';
@@ -293,7 +294,17 @@ abstract class NightRepository {
       final events = await source.queryEvents(dayStart, dayEnd);
       if (events.isEmpty) continue;
 
-      final window = findSleepWindow(events);
+      final history = await nightsSince(
+        dayStart.subtract(const Duration(days: bedtimeLookbackDays)),
+      );
+      final window = findSleepWindow(
+        events,
+        learnedBedtime: averageBedtime(
+          history
+              .where((night) => night.startUtc.isBefore(dayStart))
+              .map((night) => night.startUtc),
+        ),
+      );
       if (window == null) continue;
 
       final predictedStart = window.start.add(startOffset);

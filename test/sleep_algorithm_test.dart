@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sheket/core/error_log.dart';
+import 'package:sheket/core/learned_bedtime.dart';
 import 'package:sheket/core/models.dart';
 import 'package:sheket/core/sleep_algorithm.dart';
 
@@ -7,6 +9,67 @@ ScreenEvent _on(DateTime t) => ScreenEvent(type: ScreenEventType.screenInteracti
 
 void main() {
   group('findSleepWindow', () {
+    final learnedBedtime = averageBedtime([
+      DateTime(2025, 12, 29, 23, 1),
+      DateTime(2025, 12, 30, 23, 30),
+      DateTime(2025, 12, 31, 23, 59),
+    ]);
+    final earlyOff = DateTime(2026, 1, 1, 20);
+    final wake = DateTime(2026, 1, 2, 7);
+
+    test('trims a 20:00 gap to 21:00 without history', () {
+      final window = findSleepWindow([_off(earlyOff), _on(wake)])!;
+
+      expect(window.start, DateTime(2026, 1, 1, 21));
+      expect(window.end, wake);
+      expect(window.segments.single.start, window.start);
+    });
+
+    test('trims a 20:00 gap to 22:30 with three prior nights', () {
+      final window = findSleepWindow(
+        [_off(earlyOff), _on(wake)],
+        learnedBedtime: learnedBedtime,
+      )!;
+
+      expect(window.start, DateTime(2026, 1, 1, 22, 30));
+      expect(window.end, wake);
+      expect(window.segments.single.start, window.start);
+    });
+
+    test('keeps a 23:00 start with a learned 23:30 bedtime', () {
+      final start = DateTime(2026, 1, 1, 23);
+      final window = findSleepWindow(
+        [_off(start), _on(wake)],
+        learnedBedtime: learnedBedtime,
+      )!;
+
+      expect(window.start, start);
+      expect(window.end, wake);
+    });
+
+    test('uses the first screen-off after the floor and logs one trim', () {
+      final laterOff = DateTime(2026, 1, 1, 21, 14);
+      final log = ErrorLog.instance;
+      final previousLines = log.lines.length;
+
+      final window = findSleepWindow([
+        _off(earlyOff),
+        _on(DateTime(2026, 1, 1, 21, 10)),
+        _off(laterOff),
+        _on(wake),
+      ])!;
+
+      expect(window.start, laterOff);
+      expect(window.end, wake);
+      expect(window.segments.single.start, laterOff);
+      expect(log.lines.skip(previousLines), [
+        endsWith(
+          'sleep.start.trim original_start=${earlyOff.toIso8601String()} '
+          'trimmed_start=${laterOff.toIso8601String()}',
+        ),
+      ]);
+    });
+
     test('a normal night produces a single sleep window', () {
       final start = DateTime(2026, 1, 1, 23, 0);
       final end = DateTime(2026, 1, 2, 6, 30);

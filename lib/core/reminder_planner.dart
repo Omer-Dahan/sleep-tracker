@@ -5,6 +5,7 @@ import 'package:timezone/data/latest.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 
 import '../data/night_repository.dart';
+import 'learned_bedtime.dart';
 import 'models.dart';
 import 'sleep_algorithm.dart';
 
@@ -64,8 +65,8 @@ class ReminderPlanner {
   static const eveningLeadTime = Duration(minutes: 30);
   static const snoozeDuration = Duration(minutes: 10);
   static const morningDelay = Duration(minutes: 20);
-  static const lookbackDays = 14;
-  static const minNightsForLearning = 3;
+  static const lookbackDays = bedtimeLookbackDays;
+  static const minNightsForLearning = minNightsForBedtime;
 
   static const _eveningChannel = AndroidNotificationDetails(
     'evening_reminder',
@@ -176,21 +177,13 @@ class ReminderPlanner {
   /// belonging to the previous night and shifted by +24h before averaging,
   /// since an ordinary mean of times either side of midnight (23:30, 00:30)
   /// would otherwise average to a time near noon instead of near midnight.
-  Future<Duration> learnedBedtime() async {
+  Future<Duration> learnedBedtime() async =>
+      await _learnedBedtime() ?? fallbackBedtime;
+
+  Future<Duration?> _learnedBedtime() async {
     final since = DateTime.now().subtract(const Duration(days: lookbackDays));
     final nights = await _nightRepository.nightsSince(since);
-    if (nights.length < minNightsForLearning) return fallbackBedtime;
-
-    const minutesPerDay = 24 * 60;
-    const noon = 12 * 60;
-
-    final minutesOnNightAxis = nights.map((night) {
-      final local = night.startUtc.toLocal();
-      final minutesOfDay = local.hour * 60 + local.minute;
-      return minutesOfDay < noon ? minutesOfDay + minutesPerDay : minutesOfDay;
-    });
-    final average = minutesOnNightAxis.reduce((a, b) => a + b) / nights.length;
-    return _normalizeTimeOfDay(Duration(minutes: average.round()));
+    return averageBedtime(nights.map((night) => night.startUtc));
   }
 
   /// Schedules (or reschedules) the evening reminder for its next
@@ -263,7 +256,11 @@ class ReminderPlanner {
   /// scheduling the morning summary via [onFirstUnlock]. A no-op if no night
   /// can be found in [events].
   Future<void> handleScreenEvents(List<ScreenEvent> events) async {
-    final window = findSleepWindow(events);
+    if (events.isEmpty) return;
+    final window = findSleepWindow(
+      events,
+      learnedBedtime: await _learnedBedtime(),
+    );
     if (window == null) return;
     await onFirstUnlock(window.end);
   }
