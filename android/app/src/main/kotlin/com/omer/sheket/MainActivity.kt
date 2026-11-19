@@ -1,6 +1,5 @@
 package com.omer.sheket
 
-import android.app.AppOpsManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -8,7 +7,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
-import android.os.Process
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -151,6 +149,7 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        ReminderAlarms.install(this, flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName).setMethodCallHandler { call, result ->
             when (call.method) {
                 "hasPermission" -> result.success(hasUsagePermission())
@@ -426,19 +425,11 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun hasUsagePermission(): Boolean {
-        val appOps = getSystemService(APP_OPS_SERVICE) as AppOpsManager
-        val mode = appOps.checkOpNoThrow(
-            AppOpsManager.OPSTR_GET_USAGE_STATS,
-            Process.myUid(),
-            packageName,
-        )
-        return mode == AppOpsManager.MODE_ALLOWED
+        return UsageEventsReader.hasPermission(this)
     }
 
     private fun queryScreenEvents(startMs: Long, endMs: Long): List<Map<String, Any>> =
-        UsageEventsReader.query(this, startMs, endMs).map { event ->
-            mapOf("type" to event.type.name, "ts" to event.timestampMs)
-        }
+        UsageEventsReader.queryWire(this, startMs, endMs)
 
     private fun hasActivityRecognitionPermission(): Boolean =
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {

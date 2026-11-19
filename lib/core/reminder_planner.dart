@@ -11,22 +11,30 @@ import 'learned_bedtime.dart';
 import 'models.dart';
 import 'sleep_algorithm.dart';
 import 'sleep_window_preference.dart';
+import 'usage_source.dart';
 
 /// Hebrew copy for the evening and morning sleep reminders.
 class ReminderCopy {
   static const eveningTitle = 'כבר כמעט זמן לישון';
   static const eveningBody =
-      'עוד חצי שעה השעה שבה את/ה הולכ/ת לישון בדרך כלל. כבה את המסך ותן לעצמך להירדם.';
+      'עוד חצי שעה השעה שבה אתה הולך לישון בדרך כלל. כבה את המסך ותן לעצמך להירדם.';
   static const morningTitle = 'בוקר טוב';
 
-  static String morningBody(Duration sleepDuration) {
+  static String morningBody(Duration sleepDuration, int awakenings) {
     final hours = sleepDuration.inHours;
     final minutes = sleepDuration.inMinutes.remainder(60);
-    return 'ישנת הלילה $hours שעות ו-$minutes דקות.';
+    return 'ישנת הלילה $hours שעות ו-$minutes דקות. מספר יקיצות: $awakenings.';
   }
 }
 
+enum ReminderKind { evening, morning, stillAwake, missingNight }
+
 enum ReminderState {
+  waitingForNight,
+  nightExists,
+  nightStarted,
+  usageDenied,
+  sleepWindowTooShort,
   off,
   scheduled,
   unscheduled,
@@ -39,26 +47,95 @@ typedef ReminderStatus = ({ReminderState state, DateTime? time});
 
 enum TestNotificationResult { sent, notificationsDisabled, failed }
 
-/// Plans and schedules the evening bedtime reminder and the morning sleep
-/// summary, learning the evening reminder's time from recent nights.
-///
-/// The evening reminder fires at the learned average bedtime (over the last
-/// [lookbackDays] nights, once at least [minNightsForLearning] are on
-/// record) minus [eveningLeadTime], falling back to [fallbackBedtime] minus
-/// [eveningLeadTime] otherwise. The morning summary fires [morningDelay]
-/// after the day's first unlock and reports the previous night's duration.
+const _alarmChannel = MethodChannel('sheket/reminder_alarms');
+
+@pragma('vm:entry-point')
+Future<void> reminderAction(NotificationResponse response) async {
+  if (response.actionId != ReminderPlanner.snoozeActionId) return;
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.reload();
+  try {
+    await ReminderPlanner(
+      nightRepository: SqfliteNightRepository(),
+      notifications: FlutterLocalNotificationsPlugin(),
+      prefs: prefs,
+    ).snoozeEvening();
+  } catch (error) {
+    ErrorLog.instance.trace('reminder.snooze_failed', error.toString());
+  } finally {
+    await ErrorLog.instance.flush();
+  }
+}
+
+Future<void> runBackgroundReminder() async {
+  try {
+    final delivery = await _alarmChannel.invokeMapMethod<String, int>(
+      'delivery',
+    );
+    if (delivery == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    final planner = ReminderPlanner(
+      nightRepository: SqfliteNightRepository(),
+      notifications: FlutterLocalNotificationsPlugin(),
+      prefs: prefs,
+      usageSource: PlatformUsageSource(),
+    );
+    final id = delivery['id']!;
+    if (id == 0) {
+      await planner.planStillAwake();
+      await planner.planMissingNight();
+    } else {
+      await planner.deliverAlarm(
+        id,
+        DateTime.fromMillisecondsSinceEpoch(delivery['time']!),
+      );
+    }
+  } catch (error) {
+    ErrorLog.instance.trace('reminder.background_failed', error.toString());
+  } finally {
+    await ErrorLog.instance.flush();
+    await _alarmChannel.invokeMethod<void>('done');
+  }
+}
+
 class ReminderPlanner {
   ReminderPlanner({
     required NightRepository nightRepository,
     required FlutterLocalNotificationsPlugin notifications,
     required SharedPreferences prefs,
-  })  : _nightRepository = nightRepository, // ignore: prefer_initializing_formals
-        _notifications = notifications, // ignore: prefer_initializing_formals
-        _prefs = prefs; // ignore: prefer_initializing_formals
+    UsageSource? usageSource,
+    DateTime Function()? clock,
+    // Keep the public parameter names independent of the private fields.
+    // ignore: prefer_initializing_formals
+  }) : _nightRepository = nightRepository,
+       _notifications = notifications, // ignore: prefer_initializing_formals
+       _prefs = prefs, // ignore: prefer_initializing_formals
+       _usageSource = usageSource, // ignore: prefer_initializing_formals
+       _now = clock ?? DateTime.now;
 
   final NightRepository _nightRepository;
   final FlutterLocalNotificationsPlugin _notifications;
   final SharedPreferences _prefs;
+
+  final UsageSource? _usageSource;
+  final DateTime Function() _now;
+
+  static Future<void> initialize(
+    FlutterLocalNotificationsPlugin notifications,
+  ) async {
+    await notifications.initialize(
+      const InitializationSettings(
+        android: AndroidInitializationSettings('ic_notification'),
+      ),
+      onDidReceiveBackgroundNotificationResponse: reminderAction,
+    );
+  }
+
+  static const stillAwakeNotificationId = 1005;
+  static const missingNightNotificationId = 1006;
+  static const morningCheckId = 1007;
+  static const _morningCheckTime = Duration(hours: 11);
+  static const snoozeActionId = 'snooze_evening';
 
   static const eveningNotificationId = 1001;
   static const morningNotificationId = 1002;
@@ -77,7 +154,7 @@ class ReminderPlanner {
 
   static const fallbackBedtime = Duration(hours: 22, minutes: 45);
   static const eveningLeadTime = Duration(minutes: 30);
-  static const snoozeDuration = Duration(minutes: 10);
+  static const snoozeDuration = Duration(minutes: 15);
   static const morningDelay = Duration(minutes: 20);
   static const lookbackDays = bedtimeLookbackDays;
   static const minNightsForLearning = minNightsForBedtime;
@@ -88,6 +165,13 @@ class ReminderPlanner {
     icon: 'ic_notification',
     importance: Importance.high,
     priority: Priority.high,
+    actions: [
+      AndroidNotificationAction(
+        snoozeActionId,
+        "עוד 15 דק'",
+        showsUserInterface: false,
+      ),
+    ],
   );
 
   static const _morningChannel = AndroidNotificationDetails(
@@ -98,20 +182,68 @@ class ReminderPlanner {
     priority: Priority.defaultPriority,
   );
 
-  bool get eveningEnabled => _prefs.getBool(_eveningEnabledKey) ?? true;
+  static const _stillAwakeChannel = AndroidNotificationDetails(
+    'still_awake',
+    'עוד ער',
+    icon: 'ic_notification',
+  );
+  static const _missingNightChannel = AndroidNotificationDetails(
+    'missing_night',
+    'הלילה לא זוהה',
+    icon: 'ic_notification',
+  );
 
-  bool get morningEnabled => _prefs.getBool(_morningEnabledKey) ?? true;
+  static String _enabledKey(ReminderKind kind) => switch (kind) {
+    ReminderKind.evening => _eveningEnabledKey,
+    ReminderKind.morning => _morningEnabledKey,
+    ReminderKind.stillAwake => 'reminder_still_awake_enabled',
+    ReminderKind.missingNight => 'reminder_missing_night_enabled',
+  };
 
-  Future<void> setEveningEnabled(bool value) async {
-    await _prefs.setBool(_eveningEnabledKey, value);
-    await scheduleEvening();
-  }
+  static AndroidNotificationDetails _channelFor(ReminderKind kind) =>
+      switch (kind) {
+        ReminderKind.evening => _eveningChannel,
+        ReminderKind.morning => _morningChannel,
+        ReminderKind.stillAwake => _stillAwakeChannel,
+        ReminderKind.missingNight => _missingNightChannel,
+      };
 
-  Future<void> setMorningEnabled(bool value) async {
-    await _prefs.setBool(_morningEnabledKey, value);
-    if (!value) {
-      await _notifications.cancel(morningNotificationId);
-      await _prefs.remove(_lastMorningDateKey);
+  bool enabled(ReminderKind kind) => _prefs.getBool(_enabledKey(kind)) ?? true;
+
+  bool get eveningEnabled => enabled(ReminderKind.evening);
+  bool get morningEnabled => enabled(ReminderKind.morning);
+
+  Future<void> setEveningEnabled(bool value) =>
+      setEnabled(ReminderKind.evening, value);
+  Future<void> setMorningEnabled(bool value) =>
+      setEnabled(ReminderKind.morning, value);
+
+  Future<void> setEnabled(ReminderKind kind, bool value) async {
+    await _prefs.setBool(_enabledKey(kind), value);
+    switch (kind) {
+      case ReminderKind.evening:
+        await scheduleEvening();
+      case ReminderKind.morning:
+        if (value) {
+          await onFirstUnlock(_now());
+        } else {
+          final scheduledTime = _prefs.getInt(
+            _scheduleTimeKey(morningNotificationId),
+          );
+          final pending = await _notifications.pendingNotificationRequests();
+          await _notifications.cancel(morningNotificationId);
+          if (scheduledTime != null &&
+              scheduledTime > _now().millisecondsSinceEpoch &&
+              pending.any((request) => request.id == morningNotificationId)) {
+            await _prefs.remove(_lastMorningDateKey);
+          }
+        }
+        if (_usageSource != null) await _planMorningCheck();
+      case ReminderKind.stillAwake:
+        await planStillAwake();
+        await _planMorningCheck();
+      case ReminderKind.missingNight:
+        await planMissingNight();
     }
   }
 
@@ -145,19 +277,66 @@ class ReminderPlanner {
     return null;
   }
 
-  Future<ReminderStatus> status({required bool morning}) async {
-    if (!(morning ? morningEnabled : eveningEnabled)) {
+  Future<ReminderStatus> status({
+    bool morning = false,
+    ReminderKind? kind,
+  }) async {
+    final reminder =
+        kind ?? (morning ? ReminderKind.morning : ReminderKind.evening);
+    if (!enabled(reminder)) {
       return (state: ReminderState.off, time: null);
     }
     try {
-      final blocked = await _blockedBy(
-        morning ? _morningChannel : _eveningChannel,
-      );
+      final blocked = await _blockedBy(_channelFor(reminder));
       if (blocked != null) return (state: blocked, time: null);
 
+      if (reminder == ReminderKind.stillAwake ||
+          reminder == ReminderKind.missingNight) {
+        if (!await _hasUsageAccess()) {
+          return (state: ReminderState.usageDenied, time: null);
+        }
+        final stillAwake = reminder == ReminderKind.stillAwake;
+        final stillAwakeTime = stillAwake ? await _nextStillAwake() : null;
+        if (stillAwake && stillAwakeTime == null) {
+          return (
+            state: SleepWindowPreference.read(_prefs) == null
+                ? ReminderState.waitingForNight
+                : ReminderState.sleepWindowTooShort,
+            time: null,
+          );
+        }
+        final id = stillAwake
+            ? stillAwakeNotificationId
+            : missingNightNotificationId;
+        final millis = await _alarmChannel.invokeMethod<int>('time', {
+          'id': id,
+        });
+        if (millis != null) {
+          final time = DateTime.fromMillisecondsSinceEpoch(millis);
+          if (time.isAfter(_now())) {
+            return (state: ReminderState.scheduled, time: time);
+          }
+        }
+        final now = _now();
+        if (stillAwake) {
+          if (await _nightStarted(
+            stillAwakeTime!.subtract(eveningLeadTime),
+            now,
+          )) {
+            return (state: ReminderState.nightStarted, time: null);
+          }
+        } else if (await _nightForMorning(
+              _nextOccurrence(_morningCheckTime),
+              completed: false,
+            ) !=
+            null) {
+          return (state: ReminderState.nightExists, time: null);
+        }
+        return (state: ReminderState.unavailable, time: null);
+      }
       final pending = await _notifications.pendingNotificationRequests();
       for (final id
-          in morning
+          in reminder == ReminderKind.morning
               ? [morningNotificationId]
               : [snoozeNotificationId, eveningNotificationId]) {
         if (!pending.any((request) => request.id == id)) continue;
@@ -165,7 +344,7 @@ class ReminderPlanner {
         if (saved == null) continue;
         var time = DateTime.fromMillisecondsSinceEpoch(saved);
         if (id == eveningNotificationId) {
-          final now = DateTime.now();
+          final now = _now();
           time = DateTime(now.year, now.month, now.day, time.hour, time.minute);
           if (!time.isAfter(now)) {
             time = DateTime(
@@ -177,11 +356,18 @@ class ReminderPlanner {
             );
           }
         }
-        if (time.isAfter(DateTime.now())) {
+        if (time.isAfter(_now())) {
           return (state: ReminderState.scheduled, time: time);
         }
       }
-      return (state: ReminderState.unscheduled, time: null);
+      return (
+        state:
+            reminder == ReminderKind.morning &&
+                await _nightForMorning(_now()) == null
+            ? ReminderState.waitingForNight
+            : ReminderState.unscheduled,
+        time: null,
+      );
     } on PlatformException catch (error) {
       ErrorLog.instance.trace('reminder.status_failed', error.code);
       return (state: ReminderState.unavailable, time: null);
@@ -198,6 +384,11 @@ class ReminderPlanner {
     final method = switch (state) {
       ReminderState.notificationsDisabled => 'openNotificationSettings',
       ReminderState.exactAlarmDenied => 'openExactAlarmSettings',
+      ReminderState.waitingForNight ||
+      ReminderState.nightExists ||
+      ReminderState.nightStarted ||
+      ReminderState.usageDenied ||
+      ReminderState.sleepWindowTooShort ||
       ReminderState.off ||
       ReminderState.scheduled ||
       ReminderState.unscheduled ||
@@ -215,7 +406,15 @@ class ReminderPlanner {
         _testNotificationId,
         'התראת בדיקה',
         'זוהי התראת בדיקה בערוץ תזכורת השינה של שקט.',
-        const NotificationDetails(android: _eveningChannel),
+        const NotificationDetails(
+          android: AndroidNotificationDetails(
+            'evening_reminder',
+            'תזכורת שינה',
+            icon: 'ic_notification',
+            importance: Importance.high,
+            priority: Priority.high,
+          ),
+        ),
       );
       return TestNotificationResult.sent;
     } on PlatformException catch (error) {
@@ -260,7 +459,7 @@ class ReminderPlanner {
       await _learnedBedtime() ?? fallbackBedtime;
 
   Future<Duration?> _learnedBedtime() async {
-    final since = DateTime.now().subtract(const Duration(days: lookbackDays));
+    final since = _now().subtract(const Duration(days: lookbackDays));
     final nights = await _nightRepository.nightsSince(since);
     return averageBedtime(nights.map((night) => night.startUtc));
   }
@@ -277,9 +476,16 @@ class ReminderPlanner {
   /// occurrence. A no-op when the user has disabled it.
   Future<void> scheduleEvening() async {
     await _notifications.cancel(eveningNotificationId);
-    await _notifications.cancel(snoozeNotificationId);
-    if (!eveningEnabled || await _blockedBy(_eveningChannel) != null) return;
+    if (!eveningEnabled) {
+      await _notifications.cancel(snoozeNotificationId);
+      return;
+    }
+    if (await _blockedBy(_eveningChannel) != null) return;
 
+    await _scheduleDailyEvening();
+  }
+
+  Future<void> _scheduleDailyEvening() async {
     await _ensureLocalTimeZone();
     final reminderTimeOfDay = await eveningReminderTime;
 
@@ -287,7 +493,7 @@ class ReminderPlanner {
       eveningNotificationId,
       ReminderCopy.eveningTitle,
       ReminderCopy.eveningBody,
-      _nextOccurrence(reminderTimeOfDay),
+      _toTz(_nextOccurrence(reminderTimeOfDay)),
       _eveningChannel,
       repeatDaily: true,
     );
@@ -296,15 +502,18 @@ class ReminderPlanner {
   /// Snoozes the evening reminder by [snoozeDuration], re-firing it once.
   Future<void> snoozeEvening() async {
     if (!eveningEnabled || await _blockedBy(_eveningChannel) != null) return;
-    await _ensureLocalTimeZone();
+    final time = _now().add(snoozeDuration);
     await _notifications.cancel(eveningNotificationId);
+    await _notifications.cancel(snoozeNotificationId);
+    await _ensureLocalTimeZone();
     await _schedule(
       snoozeNotificationId,
       ReminderCopy.eveningTitle,
       ReminderCopy.eveningBody,
-      _toTz(DateTime.now().add(snoozeDuration)),
+      _toTz(time),
       _eveningChannel,
     );
+    await _scheduleDailyEvening();
   }
 
   /// Called with the timestamp of the day's first unlock. Schedules the
@@ -312,7 +521,16 @@ class ReminderPlanner {
   /// night's duration. A no-op if already scheduled for this calendar day,
   /// if there is no recorded night yet, or if disabled by the user.
   Future<void> onFirstUnlock(DateTime unlockAt) async {
-    final scheduledAt = unlockAt.add(morningDelay);
+    final now = _now();
+    final requested = unlockAt.add(morningDelay);
+    final day = DateTime(unlockAt.year, unlockAt.month, unlockAt.day);
+    if (now.isAfter(DateTime(day.year, day.month, day.day + 1))) return;
+    final scheduledAt = requested.isAfter(now)
+        ? requested
+        : now.add(const Duration(seconds: 2));
+    if (!scheduledAt.isBefore(DateTime(day.year, day.month, day.day + 1))) {
+      return;
+    }
     if (!morningEnabled || await _blockedBy(_morningChannel) != null) return;
     await _ensureLocalTimeZone();
 
@@ -323,17 +541,212 @@ class ReminderPlanner {
     ).toIso8601String();
     if (_prefs.getString(_lastMorningDateKey) == dayKey) return;
 
-    final latest = await _nightRepository.latestNight();
+    final latest = await _nightForMorning(unlockAt);
     if (latest == null) return;
 
     final scheduled = await _schedule(
       morningNotificationId,
       ReminderCopy.morningTitle,
-      ReminderCopy.morningBody(latest.duration),
+      ReminderCopy.morningBody(latest.duration, latest.awakenings),
       _toTz(scheduledAt),
       _morningChannel,
     );
     if (scheduled) await _prefs.setString(_lastMorningDateKey, dayKey);
+  }
+
+  DateTime _yesterdayNoon(DateTime morning) =>
+      DateTime(morning.year, morning.month, morning.day - 1, 12);
+
+  Future<Night?> _nightForMorning(
+    DateTime morning, {
+    bool completed = true,
+  }) async {
+    final night = await _nightRepository.nightForSleepDate(
+      _yesterdayNoon(morning),
+    );
+    if (night == null || (completed && night.endUtc.isAfter(morning))) {
+      return null;
+    }
+    return night;
+  }
+
+  Future<bool> _hasUsageAccess() async =>
+      await _usageSource?.hasPermission() ?? false;
+
+  Future<bool> _nightStarted(DateTime bedtime, DateTime now) async {
+    final local = bedtime.toLocal();
+    final noon = DateTime(
+      local.year,
+      local.month,
+      local.day - (local.hour < 12 ? 1 : 0),
+      12,
+    );
+    final night = await _nightRepository.nightForSleepDate(noon);
+    if (night != null && !night.startUtc.isAfter(now)) return true;
+    if (_usageSource == null || !now.isAfter(noon)) return false;
+    final events = await _usageSource.queryEvents(noon, now);
+    if (findSleepWindow(
+          events,
+          preferredWindow: SleepWindowPreference.read(_prefs),
+        ) !=
+        null) {
+      return true;
+    }
+    var screenOff = false;
+    for (final event in events) {
+      if (!event.timestamp.isBefore(bedtime) && screenOff) return true;
+      if (event.type == ScreenEventType.screenNonInteractive) {
+        if (!event.timestamp.isBefore(bedtime)) return true;
+        screenOff = true;
+      } else if (event.type == ScreenEventType.screenInteractive ||
+          event.type == ScreenEventType.deviceShutdown) {
+        screenOff = false;
+      }
+    }
+    return screenOff && !now.isBefore(bedtime);
+  }
+
+  Future<void> planStillAwake() async {
+    const id = stillAwakeNotificationId;
+    if (!enabled(ReminderKind.stillAwake)) {
+      await _cancelAlarm(id);
+      await _notifications.cancel(id);
+      return;
+    }
+    if (await _blockedBy(_stillAwakeChannel) != null ||
+        !await _hasUsageAccess()) {
+      await _cancelAlarm(id);
+      return;
+    }
+    final time = await _nextStillAwake();
+    if (time == null) {
+      await _cancelAlarm(id);
+      return;
+    }
+    final start = time.subtract(eveningLeadTime);
+    if (await _nightStarted(start, _now())) {
+      await _cancelAlarm(id);
+      return;
+    }
+    await _scheduleAlarm(id, time);
+  }
+
+  Future<DateTime?> _nextStillAwake() async {
+    final window = SleepWindowPreference.read(_prefs);
+    final bedtime = window == null
+        ? await _learnedBedtime()
+        : Duration(minutes: window.startMinute);
+    if (bedtime == null) return null;
+    final time = _nextOccurrence(
+      _normalizeTimeOfDay(bedtime + eveningLeadTime),
+    );
+    if (window != null &&
+        !time.isBefore(
+          window.boundsFor(time.subtract(eveningLeadTime)).ceiling,
+        )) {
+      return null;
+    }
+    return time;
+  }
+
+  Future<void> planMissingNight() async {
+    const id = missingNightNotificationId;
+    final time = _nextOccurrence(_morningCheckTime);
+    if (enabled(ReminderKind.missingNight) &&
+        await _blockedBy(_missingNightChannel) == null &&
+        await _hasUsageAccess() &&
+        await _nightForMorning(time, completed: false) == null) {
+      await _scheduleAlarm(id, time);
+    } else {
+      await _cancelAlarm(id);
+      if (!enabled(ReminderKind.missingNight)) await _notifications.cancel(id);
+    }
+    await _planMorningCheck();
+  }
+
+  Future<void> _planMorningCheck() async {
+    final missingCheck = await _alarmChannel.invokeMethod<int>('time', {
+      'id': missingNightNotificationId,
+    });
+    if (missingCheck == null &&
+        await _hasUsageAccess() &&
+        (enabled(ReminderKind.stillAwake) &&
+                await _blockedBy(_stillAwakeChannel) == null ||
+            morningEnabled && await _blockedBy(_morningChannel) == null ||
+            enabled(ReminderKind.missingNight) &&
+                await _blockedBy(_missingNightChannel) == null)) {
+      await _scheduleAlarm(morningCheckId, _nextOccurrence(_morningCheckTime));
+    } else {
+      await _cancelAlarm(morningCheckId);
+    }
+  }
+
+  Future<void> _cancelAlarm(int id) =>
+      _alarmChannel.invokeMethod<void>('cancel', {'id': id});
+
+  Future<void> _scheduleAlarm(int id, DateTime time) async {
+    final count = await _alarmChannel.invokeMethod<int>('schedule', {
+      'id': id,
+      'time': time.millisecondsSinceEpoch,
+    });
+    if (count == null) return;
+    final pending = await _notifications.pendingNotificationRequests();
+    ErrorLog.instance.trace(
+      'reminder.schedule',
+      'id=$id local=${time.toLocal()} pending=${count + pending.length}',
+    );
+  }
+
+  Future<void> deliverAlarm(int id, DateTime due) async {
+    final now = _now();
+    if (id == stillAwakeNotificationId) {
+      final start = due.subtract(eveningLeadTime);
+      final window = SleepWindowPreference.read(_prefs);
+      final current =
+          now.difference(due) < eveningLeadTime &&
+          (window == null || now.isBefore(window.boundsFor(start).ceiling));
+      if (current &&
+          enabled(ReminderKind.stillAwake) &&
+          await _hasUsageAccess() &&
+          await _alarmChannel.invokeMethod<bool>('isInteractive') == true &&
+          !await _nightStarted(start, now) &&
+          await _notificationsEnabled(_stillAwakeChannel)) {
+        await _notifications.show(
+          id,
+          'עוד ער',
+          'אם אתה עדיין ער, אולי הגיע הזמן להתכונן לשינה.',
+          const NotificationDetails(android: _stillAwakeChannel),
+        );
+      }
+      await planStillAwake();
+      return;
+    }
+    if (id == morningCheckId || id == missingNightNotificationId) {
+      try {
+        if (!await _hasUsageAccess()) return;
+        await _nightRepository.syncFromUsageSource(
+          _usageSource!,
+          lookbackDays: 1,
+          now: due,
+        );
+        if (now.difference(due) >= const Duration(hours: 1)) return;
+        await onFirstUnlock(now);
+        await planStillAwake();
+        if (id == missingNightNotificationId &&
+            enabled(ReminderKind.missingNight) &&
+            await _nightForMorning(due, completed: false) == null &&
+            await _notificationsEnabled(_missingNightChannel)) {
+          await _notifications.show(
+            id,
+            'הלילה לא זוהה',
+            'פתח את שקט כדי לבדוק את נתוני השינה.',
+            const NotificationDetails(android: _missingNightChannel),
+          );
+        }
+      } finally {
+        await planMissingNight();
+      }
+    }
   }
 
   static String _scheduleTimeKey(int id) => 'reminder_schedule_time_$id';
@@ -441,8 +854,8 @@ class ReminderPlanner {
     return Duration(minutes: minutes < 0 ? minutes + minutesPerDay : minutes);
   }
 
-  tz.TZDateTime _nextOccurrence(Duration timeOfDay) {
-    final now = DateTime.now();
+  DateTime _nextOccurrence(Duration timeOfDay) {
+    final now = _now();
     var scheduled = DateTime(
       now.year,
       now.month,
@@ -451,8 +864,14 @@ class ReminderPlanner {
       timeOfDay.inMinutes.remainder(60),
     );
     if (!scheduled.isAfter(now)) {
-      scheduled = scheduled.add(const Duration(days: 1));
+      scheduled = DateTime(
+        now.year,
+        now.month,
+        now.day + 1,
+        timeOfDay.inHours,
+        timeOfDay.inMinutes.remainder(60),
+      );
     }
-    return _toTz(scheduled);
+    return scheduled;
   }
 }

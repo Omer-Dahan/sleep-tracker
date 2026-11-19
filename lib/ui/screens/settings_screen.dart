@@ -90,10 +90,8 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   TimeOfDay? _sleepStart;
   TimeOfDay? _sleepEnd;
   String? _sleepWindowError;
-  bool _eveningEnabled = true;
-  bool _morningEnabled = true;
-  ReminderStatus? _eveningStatus;
-  ReminderStatus? _morningStatus;
+  final _reminderEnabled = <ReminderKind, bool>{};
+  final _reminderStatuses = <ReminderKind, ReminderStatus>{};
   bool _updatingReminders = false;
   bool _sendingTestNotification = false;
   TestNotificationResult? _testNotificationResult;
@@ -516,9 +514,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     final prefs = await SharedPreferences.getInstance();
     final notifications = FlutterLocalNotificationsPlugin();
     try {
-      await notifications.initialize(
-        const InitializationSettings(android: AndroidInitializationSettings('ic_notification')),
-      );
+      await ReminderPlanner.initialize(notifications);
     } catch (_) {
       // A failed init must not crash the app; reminders just stay unavailable this session.
     }
@@ -526,6 +522,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       nightRepository: widget.nightRepository,
       notifications: notifications,
       prefs: prefs,
+      usageSource: widget.usageSource,
     );
     if (!mounted) return;
     _planner = planner;
@@ -541,33 +538,28 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     if (planner == null || _updatingReminders) return;
     setState(() => _updatingReminders = true);
     try {
-      if (change != null) {
-        await change(planner);
-      } else if ((await planner.status(morning: false)).state ==
-          ReminderState.unscheduled) {
+      await _prefs?.reload();
+      if (change != null) await change(planner);
+      if ((await planner.status()).state == ReminderState.unscheduled) {
         await planner.restoreEvening();
       }
-      final morning = await planner.status(morning: true);
-      if (morning.state == ReminderState.unscheduled) {
-        final now = DateTime.now();
-        final today = DateTime(now.year, now.month, now.day);
-        final events = await widget.usageSource.queryEvents(
-          today.subtract(const Duration(hours: 12)),
-          today.add(const Duration(hours: 12)),
-        );
-        await planner.handleScreenEvents(events);
-      }
+      await planner.onFirstUnlock(DateTime.now());
+      await planner.planStillAwake();
+      await planner.planMissingNight();
     } on PlatformException catch (error) {
       ErrorLog.instance.trace('reminder.refresh_failed', error.code);
+    } on MissingPluginException {
+      ErrorLog.instance.trace('reminder.refresh_failed', 'missing_plugin');
     } finally {
-      final evening = await planner.status(morning: false);
-      final morning = await planner.status(morning: true);
+      final statuses = {
+        for (final kind in ReminderKind.values) kind: await planner.status(kind: kind),
+      };
       if (mounted) {
         setState(() {
-          _eveningEnabled = planner.eveningEnabled;
-          _morningEnabled = planner.morningEnabled;
-          _eveningStatus = evening;
-          _morningStatus = morning;
+          for (final kind in ReminderKind.values) {
+            _reminderEnabled[kind] = planner.enabled(kind);
+          }
+          _reminderStatuses.addAll(statuses);
           _updatingReminders = false;
         });
       }
@@ -599,15 +591,25 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     });
   }
 
-  Widget _reminderRow({required bool morning}) {
-    final status = morning ? _morningStatus : _eveningStatus;
+  Widget _reminderRow(ReminderKind kind) {
+    final status = _reminderStatuses[kind];
     final (subtitle, action) = switch (status?.state) {
       null => ('בודקים את מצב התזכורת…', null),
       ReminderState.off => ('כבויה', null),
       ReminderState.scheduled =>
         ('פעילה ומתוזמנת לשעה ${_clockLabel(status!.time!)}', null),
-      ReminderState.unscheduled =>
-        (morning ? 'פעיל, ללא תזמון כרגע' : 'פעילה, ללא תזמון כרגע', null),
+      ReminderState.unscheduled => (
+        kind == ReminderKind.morning ? 'אין סיכום נוסף מתוזמן להיום' : 'אין התראה מתוזמנת כרגע',
+        null,
+      ),
+      ReminderState.waitingForNight => (
+        kind == ReminderKind.stillAwake ? 'עדיין אין שעת שינה שנלמדה' : 'עדיין לא זוהה לילה שהסתיים היום',
+        null,
+      ),
+      ReminderState.nightExists => ('כבר זוהה לילה לתאריך הזה', null),
+      ReminderState.nightStarted => ('כבר זוהתה תחילת שינה', null),
+      ReminderState.usageDenied => ('חסומה: אין גישה לנתוני שימוש', null),
+      ReminderState.sleepWindowTooShort => ('טווח השינה מסתיים בתוך חצי שעה', null),
       ReminderState.notificationsDisabled =>
         ('חסומה: ההתראות כבויות במכשיר', 'פתיחת הגדרות ההתראות'),
       ReminderState.exactAlarmDenied =>
@@ -615,18 +617,21 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       ReminderState.unavailable => ('לא ניתן לבדוק את מצב התזכורת', null),
     };
     return _SettingsRow(
-      label: morning ? AppStrings.settingsMorningReminder : AppStrings.settingsEveningReminder,
+      label: switch (kind) {
+        ReminderKind.evening => AppStrings.settingsEveningReminder,
+        ReminderKind.morning => AppStrings.settingsMorningReminder,
+        ReminderKind.stillAwake => 'עוד ער',
+        ReminderKind.missingNight => 'הלילה לא זוהה',
+      },
       subtitle: subtitle,
       actionLabel: action,
       onAction: action == null ? null : () => _openReminderSettings(status!.state),
       trailing: thinSwitch(
         context,
-        value: morning ? _morningEnabled : _eveningEnabled,
+        value: _reminderEnabled[kind] ?? true,
         onChanged: _planner == null || _updatingReminders
             ? null
-            : (value) => _updateReminders((planner) => morning
-                ? planner.setMorningEnabled(value)
-                : planner.setEveningEnabled(value)),
+            : (value) => _updateReminders((planner) => planner.setEnabled(kind, value)),
       ),
     );
   }
@@ -798,8 +803,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
             _SettingsSection(
               title: AppStrings.settingsRemindersSection,
               children: [
-                _reminderRow(morning: false),
-                _reminderRow(morning: true),
+                for (final kind in ReminderKind.values) _reminderRow(kind),
                 _SettingsRow(
                   label: 'בדיקת ערוץ תזכורת השינה',
                   subtitle: switch (_testNotificationResult) {

@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sheket/core/models.dart';
 import 'package:sheket/core/reminder_planner.dart';
 import 'package:sheket/core/sleep_window_preference.dart';
+import 'package:sheket/core/usage_source.dart';
 import 'package:sheket/data/night_repository.dart';
 
 const _channel = MethodChannel('dexterous.com/flutter/local_notifications');
@@ -18,11 +19,21 @@ List<MethodCall> _mockNotificationChannel({
   bool? exactAlarmsEnabled,
 }) {
   final calls = <MethodCall>[];
+  final pending = <int, Map<dynamic, dynamic>>{};
   TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
     _channel,
     (call) async {
       calls.add(call);
       switch (call.method) {
+        case 'zonedSchedule':
+          final args = call.arguments as Map;
+          pending[args['id'] as int] = args;
+          return null;
+        case 'cancel':
+          pending.remove(call.arguments['id']);
+          return null;
+        case 'pendingNotificationRequests':
+          return pending.values.toList();
         case 'requestNotificationsPermission':
           return notificationsGranted ?? true;
         case 'requestExactAlarmsPermission':
@@ -37,6 +48,22 @@ List<MethodCall> _mockNotificationChannel({
     },
   );
   return calls;
+}
+
+const _alarmChannel = MethodChannel('sheket/reminder_alarms');
+
+class _UsageSource extends FakeUsageSource {
+  final events = <ScreenEvent>[];
+
+  @override
+  Future<List<ScreenEvent>> queryEvents(DateTime start, DateTime end) async =>
+      events
+          .where(
+            (event) =>
+                !event.timestamp.isBefore(start) &&
+                event.timestamp.isBefore(end),
+          )
+          .toList();
 }
 
 Future<InMemoryNightRepository> _repositoryWithNights(List<DateTime> bedtimes) async {
@@ -64,12 +91,18 @@ void main() {
     SharedPreferences.setMockInitialValues({});
   });
 
-  Future<ReminderPlanner> makePlanner(NightRepository repository) async {
+  Future<ReminderPlanner> makePlanner(
+    NightRepository repository, {
+    DateTime? now,
+    UsageSource? usageSource,
+  }) async {
     final prefs = await SharedPreferences.getInstance();
     return ReminderPlanner(
       nightRepository: repository,
       notifications: FlutterLocalNotificationsPlugin(),
       prefs: prefs,
+      clock: now == null ? null : () => now,
+      usageSource: usageSource,
     );
   }
 
@@ -211,41 +244,313 @@ void main() {
   });
 
   group('onFirstUnlock', () {
-    test('schedules the morning summary with the latest night duration', () async {
-      final calls = _mockNotificationChannel();
-      final repository = InMemoryNightRepository();
-      final start = DateTime.now().subtract(const Duration(hours: 8));
-      await repository.upsertNight(
-        start: start,
-        end: start.add(const Duration(hours: 7, minutes: 30)),
-        awakenings: 0,
-      );
-      final planner = await makePlanner(repository);
+    test(
+      'schedules the morning summary with the latest night duration',
+      () async {
+        final calls = _mockNotificationChannel();
+        final repository = InMemoryNightRepository();
+        final today = DateTime.now();
+        final now = DateTime(today.year, today.month, today.day + 1, 8);
+        final start = DateTime(today.year, today.month, today.day, 23);
+        await repository.upsertNight(
+          start: start,
+          end: start.add(const Duration(hours: 7, minutes: 30)),
+          awakenings: 2,
+        );
+        final planner = await makePlanner(repository, now: now);
 
-      await planner.onFirstUnlock(DateTime.now());
+        await planner.onFirstUnlock(now);
 
-      final scheduleCall = calls.singleWhere((c) => c.method == 'zonedSchedule');
-      final body = (scheduleCall.arguments as Map)['body'] as String;
-      expect(body, contains('7'));
-    });
+        final scheduleCall = calls.singleWhere(
+          (c) => c.method == 'zonedSchedule',
+        );
+        final body = (scheduleCall.arguments as Map)['body'] as String;
+        expect(body, contains('7 שעות'));
+        expect(body, contains('מספר יקיצות: 2'));
+        await planner.setMorningEnabled(false);
+        expect(
+          calls.last.arguments['id'],
+          ReminderPlanner.morningNotificationId,
+        );
+        expect(calls.last.method, 'cancel');
+        await planner.setMorningEnabled(true);
+        expect(calls.where((call) => call.method == 'zonedSchedule'), hasLength(2));
+      },
+    );
 
     test('does not schedule twice for the same calendar day', () async {
       final calls = _mockNotificationChannel();
       final repository = InMemoryNightRepository();
-      final start = DateTime.now().subtract(const Duration(hours: 8));
+      final today = DateTime.now();
+      final now = DateTime(today.year, today.month, today.day + 1, 8);
+      final start = DateTime(today.year, today.month, today.day, 23);
       await repository.upsertNight(
         start: start,
         end: start.add(const Duration(hours: 7)),
         awakenings: 0,
       );
-      final planner = await makePlanner(repository);
+      final planner = await makePlanner(repository, now: now);
 
-      final now = DateTime.now();
       await planner.onFirstUnlock(now);
       await planner.onFirstUnlock(now.add(const Duration(minutes: 5)));
 
       expect(calls.where((c) => c.method == 'zonedSchedule').length, 1);
     });
+  });
+
+  test(
+    'a night from an earlier date cannot trigger a morning summary',
+    () async {
+      final calls = _mockNotificationChannel();
+      final repository = await _repositoryWithNights([
+        DateTime(2026, 11, 17, 23),
+      ]);
+      final now = DateTime(2026, 11, 19, 8);
+      final planner = await makePlanner(repository, now: now);
+      await planner.onFirstUnlock(now);
+      expect(calls.where((call) => call.method == 'zonedSchedule'), isEmpty);
+      expect(
+        (await planner.status(morning: true)).state,
+        ReminderState.waitingForNight,
+      );
+    },
+  );
+
+  test(
+    'the notification snooze action cancels and schedules 15 minutes later',
+    () async {
+      final calls = _mockNotificationChannel();
+      final planner = await makePlanner(InMemoryNightRepository());
+      await planner.scheduleEvening();
+      final schedule = calls.singleWhere(
+        (call) => call.method == 'zonedSchedule',
+      );
+      final android = schedule.arguments['platformSpecifics'];
+      expect(android['icon'], 'ic_notification');
+      final action = (android['actions'] as List).single;
+      expect(action['id'], ReminderPlanner.snoozeActionId);
+      expect(action['title'], "עוד 15 דק'");
+      expect(action['showsUserInterface'], false);
+
+      final prefs = await SharedPreferences.getInstance();
+      await const SleepWindowPreference(startMinute: 23 * 60, endMinute: 7 * 60).save(prefs);
+      calls.clear();
+      final before = DateTime.now();
+      await reminderAction(
+        const NotificationResponse(
+          notificationResponseType:
+              NotificationResponseType.selectedNotificationAction,
+          id: ReminderPlanner.eveningNotificationId,
+          actionId: ReminderPlanner.snoozeActionId,
+        ),
+      );
+      final after = DateTime.now();
+      final cancel = calls.where((call) => call.method == 'cancel');
+      expect(
+        cancel.map((call) => call.arguments['id']),
+        contains(ReminderPlanner.eveningNotificationId),
+      );
+      final snooze = calls.singleWhere(
+        (call) =>
+            call.method == 'zonedSchedule' &&
+            call.arguments['id'] == ReminderPlanner.snoozeNotificationId,
+      );
+      final time = DateTime.parse(
+        snooze.arguments['scheduledDateTimeISO8601'] as String,
+      );
+      expect(
+        time.millisecondsSinceEpoch,
+        inInclusiveRange(
+          before
+              .add(const Duration(minutes: 15, seconds: -1))
+              .millisecondsSinceEpoch,
+          after.add(const Duration(minutes: 15)).millisecondsSinceEpoch,
+        ),
+      );
+    },
+  );
+
+  group('conditional reminders', () {
+    final alarms = <int, int>{};
+    late _UsageSource usage;
+    late List<MethodCall> notifications;
+
+    setUp(() {
+      alarms.clear();
+      usage = _UsageSource();
+      notifications = _mockNotificationChannel();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(_alarmChannel, (call) async {
+            if (call.method == 'isInteractive') return true;
+            final id = call.arguments['id'] as int;
+            switch (call.method) {
+              case 'schedule':
+                alarms[id] = call.arguments['time'] as int;
+                return alarms.length;
+              case 'cancel':
+                alarms.remove(id);
+                return null;
+              case 'time':
+                return alarms[id];
+              default:
+                throw MissingPluginException(call.method);
+            }
+          });
+    });
+
+    test('still awake uses the saved window and turns off cleanly', () async {
+      final prefs = await SharedPreferences.getInstance();
+      await const SleepWindowPreference(
+        startMinute: 23 * 60,
+        endMinute: 7 * 60,
+      ).save(prefs);
+      final now = DateTime(2026, 11, 19, 22);
+      final planner = await makePlanner(
+        InMemoryNightRepository(),
+        now: now,
+        usageSource: usage,
+      );
+      await planner.planStillAwake();
+      const id = ReminderPlanner.stillAwakeNotificationId;
+      expect(alarms[id], DateTime(2026, 11, 19, 23, 30).millisecondsSinceEpoch);
+      expect(
+        (await planner.status(kind: ReminderKind.stillAwake)).state,
+        ReminderState.scheduled,
+      );
+      await planner.setEnabled(ReminderKind.stillAwake, false);
+      expect(alarms, isNot(contains(id)));
+      expect(
+        notifications.any(
+          (call) => call.method == 'cancel' && call.arguments['id'] == id,
+        ),
+        isTrue,
+      );
+    });
+
+    test(
+      'still awake does not schedule once a sleep segment has started',
+      () async {
+        final prefs = await SharedPreferences.getInstance();
+        await const SleepWindowPreference(
+          startMinute: 23 * 60,
+          endMinute: 7 * 60,
+        ).save(prefs);
+        usage.events.add(
+          ScreenEvent(
+            type: ScreenEventType.screenNonInteractive,
+            timestamp: DateTime(2026, 11, 19, 23, 1),
+          ),
+        );
+        final planner = await makePlanner(
+          InMemoryNightRepository(),
+          now: DateTime(2026, 11, 19, 23, 5),
+          usageSource: usage,
+        );
+        await planner.planStillAwake();
+        expect(
+          alarms,
+          isNot(contains(ReminderPlanner.stillAwakeNotificationId)),
+        );
+        expect(
+          (await planner.status(kind: ReminderKind.stillAwake)).state,
+          ReminderState.nightStarted,
+        );
+      },
+    );
+
+    test('still awake rechecks sleep at delivery', () async {
+      final prefs = await SharedPreferences.getInstance();
+      await const SleepWindowPreference(
+        startMinute: 23 * 60,
+        endMinute: 7 * 60,
+      ).save(prefs);
+      final at = DateTime(2026, 11, 19, 23, 30);
+      final planner = await makePlanner(
+        InMemoryNightRepository(),
+        now: at,
+        usageSource: usage,
+      );
+      const id = ReminderPlanner.stillAwakeNotificationId;
+      usage.events.add(
+        ScreenEvent(
+          type: ScreenEventType.screenNonInteractive,
+          timestamp: DateTime(2026, 11, 19, 23, 10),
+        ),
+      );
+      await planner.deliverAlarm(id, at);
+      expect(notifications.where((call) => call.method == 'show'), isEmpty);
+      usage.events.clear();
+      await planner.deliverAlarm(id, at);
+      expect(
+        notifications
+            .singleWhere((call) => call.method == 'show')
+            .arguments['id'],
+        id,
+      );
+    });
+
+    test('missing night schedules at 11 and turns off cleanly', () async {
+      final now = DateTime(2026, 11, 19, 8);
+      final planner = await makePlanner(
+        InMemoryNightRepository(),
+        now: now,
+        usageSource: usage,
+      );
+      await planner.planMissingNight();
+      const id = ReminderPlanner.missingNightNotificationId;
+      expect(alarms[id], DateTime(2026, 11, 19, 11).millisecondsSinceEpoch);
+      expect(
+        (await planner.status(kind: ReminderKind.missingNight)).state,
+        ReminderState.scheduled,
+      );
+      await planner.setEnabled(ReminderKind.missingNight, false);
+      expect(alarms, isNot(contains(id)));
+      expect(
+        notifications.any(
+          (call) => call.method == 'cancel' && call.arguments['id'] == id,
+        ),
+        isTrue,
+      );
+    });
+
+    test('missing night posts with the status-bar icon when the date has no row', () async {
+      final at = DateTime(2026, 11, 19, 11);
+      final planner = await makePlanner(InMemoryNightRepository(), now: at, usageSource: usage);
+      const id = ReminderPlanner.missingNightNotificationId;
+      await planner.deliverAlarm(id, at);
+      final posted = notifications.singleWhere((call) => call.method == 'show');
+      expect(posted.arguments['id'], id);
+      expect(posted.arguments['platformSpecifics']['icon'], 'ic_notification');
+    });
+
+    test(
+      'a night row suppresses the missing-night schedule and delivery',
+      () async {
+        final repository = await _repositoryWithNights([
+          DateTime(2026, 11, 18, 23),
+        ]);
+        final planner = await makePlanner(
+          repository,
+          now: DateTime(2026, 11, 19, 8),
+          usageSource: usage,
+        );
+        await planner.planMissingNight();
+        const id = ReminderPlanner.missingNightNotificationId;
+        expect(alarms, isNot(contains(id)));
+        expect(
+          (await planner.status(kind: ReminderKind.missingNight)).state,
+          ReminderState.nightExists,
+        );
+        final at = DateTime(2026, 11, 19, 11);
+        final delivery = await makePlanner(
+          repository,
+          now: at,
+          usageSource: usage,
+        );
+        await delivery.deliverAlarm(id, at);
+        expect(notifications.where((call) => call.method == 'show'), isEmpty);
+      },
+    );
   });
 
   group('handleScreenEvents', () {

@@ -177,6 +177,15 @@ abstract class NightRepository {
   /// All nights whose start is on or after [since], ordered oldest-first.
   Future<List<Night>> nightsSince(DateTime since);
 
+  /// The night assigned to the given local noon-to-noon sleep date.
+  Future<Night?> nightForSleepDate(DateTime noon) async {
+    final key = sleepDateKey(noon);
+    for (final night in await nightsSince(noon)) {
+      if (sleepDateKey(night.startUtc) == key) return night;
+    }
+    return null;
+  }
+
   /// Inserts or replaces the night covering [start]'s noon-to-noon sleep date.
   ///
   /// If [overwriteCorrected] is false and the existing night for that date
@@ -487,6 +496,20 @@ class SqfliteNightRepository extends NightRepository {
   }
 
   @override
+  Future<Night?> nightForSleepDate(DateTime noon) async {
+    final rows = await _run(
+      'nightForSleepDate',
+      (db) => db.query(
+        'nights',
+        where: 'sleep_date = ?',
+        whereArgs: [sleepDateKey(noon)],
+        limit: 1,
+      ),
+    );
+    return rows.isEmpty ? null : Night._fromRow(rows.single);
+  }
+
+  @override
   Future<Night?> latestNight() async {
     final rows = await _run(
       'latestNight',
@@ -659,6 +682,15 @@ class InMemoryNightRepository extends NightRepository {
   @override
   Future<List<NightSegment>> segmentsForNight(int nightId) async {
     return _segmentsByNightId[nightId] ?? const [];
+  }
+
+  @override
+  Future<Night?> nightForSleepDate(DateTime noon) async {
+    final key = sleepDateKey(noon);
+    for (final night in _nights) {
+      if (_sleepDates[night.id] == key) return night;
+    }
+    return null;
   }
 
   @override

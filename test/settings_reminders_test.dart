@@ -20,6 +20,7 @@ void main() {
     'dexterous.com/flutter/local_notifications',
   );
   const settings = MethodChannel('sheket/reminders');
+  const alarms = MethodChannel('sheket/reminder_alarms');
 
   setUp(() => SharedPreferences.setMockInitialValues({}));
 
@@ -45,6 +46,7 @@ void main() {
       calls.add(call.method);
       return null;
     });
+    messenger.setMockMethodCallHandler(alarms, (_) async => null);
     await tester.pumpWidget(
       MaterialApp(
         locale: const Locale('he'),
@@ -60,6 +62,14 @@ void main() {
         ),
       ),
     );
+    final reason = find.text(
+      notificationsEnabled
+          ? 'חסומה: אין הרשאה לתזמון מדויק'
+          : 'חסומה: ההתראות כבויות במכשיר',
+    );
+    for (var i = 0; i < 20 && reason.evaluate().isEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
     await tester.pumpAndSettle();
     return calls;
   }
@@ -122,7 +132,7 @@ void main() {
                   ? 'חסומה: ההתראות כבויות במכשיר'
                   : 'חסומה: אין הרשאה לתזמון מדויק',
             ),
-            findsNWidgets(2),
+            findsNWidgets(4),
           );
           final action = find.widgetWithText(
             TextButton,
@@ -130,7 +140,7 @@ void main() {
                 ? 'פתיחת הגדרות ההתראות'
                 : 'פתיחת הגדרות תזמון מדויק',
           );
-          expect(action, findsNWidgets(2));
+          expect(action, findsNWidgets(4));
           await tap(tester, action.first);
           expect(
             calls,

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'app.dart';
+import 'core/reminder_planner.dart';
 
 void main() {
   runZonedGuarded(() {
@@ -24,4 +25,10 @@ void main() {
   }, (Object error, StackTrace stack) {
     debugPrint('Unhandled zone error: $error\n$stack');
   });
+}
+
+@pragma('vm:entry-point')
+Future<void> runReminderAlarm() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await runBackgroundReminder();
 }

@@ -1,5 +1,7 @@
 package com.omer.sheket
 
+import android.app.AppOpsManager
+import android.os.Process
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
 import android.content.Context
@@ -17,6 +19,19 @@ data class ScreenEvent(val type: ScreenEventType, val timestampMs: Long)
 /** Reads screen/keyguard usage events from [UsageStatsManager], shared by the
  * foreground `queryEvents` channel call and the background capture worker. */
 object UsageEventsReader {
+    fun hasPermission(context: Context): Boolean {
+        val appOps = context.getSystemService(AppOpsManager::class.java)
+        return appOps.checkOpNoThrow(
+            AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), context.packageName,
+        ) == AppOpsManager.MODE_ALLOWED
+    }
+
+    fun queryWire(context: Context, startMs: Long, endMs: Long): List<Map<String, Any>> =
+        query(context, startMs, endMs).map { event ->
+            mapOf("type" to event.type.name, "ts" to event.timestampMs)
+        }
+
+
     /** Cheap existence check: stops at the first event instead of draining
      * and parsing the whole cursor like [query] does, so a worker can bail
      * out before paying for a window with nothing in it. */
