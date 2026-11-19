@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../app.dart';
+import '../../core/error_log.dart';
 import '../../core/health_card_selection.dart';
 import '../../core/scan_clock.dart';
 import '../../core/usage_source.dart';
@@ -29,22 +30,49 @@ class TodayScreen extends StatefulWidget {
 
 class _TodayScreenState extends State<TodayScreen> {
   Night? _night;
-  List<Night> _week = const [];
+  List<({DateTime day, Night? night})> _week = const [];
+  int _loadVersion = 0;
   List<NightSegment> _segments = const [];
   bool _loading = true;
 
   @override
   void initState() {
     super.initState();
+    widget.repository.corrections.addListener(_load);
     _load();
   }
 
+  @override
+  void didUpdateWidget(covariant TodayScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.repository != widget.repository) {
+      oldWidget.repository.corrections.removeListener(_load);
+      widget.repository.corrections.addListener(_load);
+      _load();
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.repository.corrections.removeListener(_load);
+    super.dispose();
+  }
+
   Future<void> _load() async {
-    final night = await widget.repository.latestNight();
-    final since = DateTime.now().subtract(const Duration(days: 6));
-    final week = await widget.repository.nightsSince(DateTime(since.year, since.month, since.day));
-    final segments = night?.id != null ? await widget.repository.segmentsForNight(night!.id!) : const <NightSegment>[];
-    if (mounted) {
+    final version = ++_loadVersion;
+    final repository = widget.repository;
+    final today = DateTime.now();
+    final days = List.generate(7, (i) => DateTime(today.year, today.month, today.day - 6 + i, 12));
+    final night = await repository.latestNight();
+    final week = await Future.wait(days.map((day) async =>
+        (day: day, night: await repository.nightForSleepDate(day))));
+    ErrorLog.instance.trace(
+      'today.nights.query',
+      'from=${sleepDateKey(days.first)} to=${sleepDateKey(days.last)} '
+      'count=${week.where((entry) => entry.night != null).length} latest_id=${night?.id}',
+    );
+    final segments = night?.id != null ? await repository.segmentsForNight(night!.id!) : const <NightSegment>[];
+    if (mounted && version == _loadVersion) {
       setState(() {
         _night = night;
         _week = week;
@@ -340,7 +368,7 @@ class _TodayContent extends StatefulWidget {
   });
 
   final Night night;
-  final List<Night> week;
+  final List<({DateTime day, Night? night})> week;
   final List<NightSegment> segments;
   final NightRepository repository;
 
@@ -385,7 +413,7 @@ class _TodayContentState extends State<_TodayContent> with SingleTickerProviderS
         Theme.of(context).brightness == Brightness.dark ? AppColorsDark.cardBorder : AppColorsLight.cardBorder;
 
     final night = widget.night;
-    final week = widget.week;
+    final week = widget.week.map((entry) => entry.night).nonNulls.toList();
 
     final duration = night.duration;
     final statusLabel = switch (_corroborationStatusOf(night)) {
@@ -465,7 +493,7 @@ class _TodayContentState extends State<_TodayContent> with SingleTickerProviderS
               style: TextStyle(fontFamily: AppFonts.body, fontSize: 12, color: muted),
             ),
           ),
-          _WeekBars(week: week, ink: ink, controller: _controller, repository: widget.repository),
+          _WeekBars(week: widget.week, ink: ink, controller: _controller, repository: widget.repository),
           const SizedBox(height: AppSpacing.xl),
           Divider(height: 1, thickness: 1, color: hairline),
           const SizedBox(height: AppSpacing.lg),
@@ -876,7 +904,7 @@ class _StatRow extends StatelessWidget {
 class _WeekBars extends StatelessWidget {
   const _WeekBars({required this.week, required this.ink, required this.controller, required this.repository});
 
-  final List<Night> week;
+  final List<({DateTime day, Night? night})> week;
   final Color ink;
   final Animation<double> controller;
   final NightRepository repository;
@@ -885,15 +913,7 @@ class _WeekBars extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final today = DateTime.now();
-    final days = List.generate(7, (i) => DateTime(today.year, today.month, today.day).subtract(Duration(days: 6 - i)));
-    final nightsByDay = days.map((day) {
-      return week.where((n) {
-        final start = n.startUtc.toLocal();
-        return start.year == day.year && start.month == day.month && start.day == day.day;
-      }).firstOrNull;
-    }).toList();
-    final minutesByDay = nightsByDay.map((n) => n?.duration.inMinutes).toList();
+    final minutesByDay = week.map((entry) => entry.night?.duration.inMinutes).toList();
 
     final present = minutesByDay.whereType<int>().toList();
     int? shortestMinutes;
@@ -907,12 +927,12 @@ class _WeekBars extends StatelessWidget {
 
     return Column(
       children: [
-        for (var i = 0; i < 7; i++) ...[
+        for (var i = 0; i < week.length; i++) ...[
           if (i > 0) const SizedBox(height: AppSpacing.sm),
           _WeekBarRow(
             index: i,
-            weekdayLabel: _weekdayLabels[days[i].weekday % 7],
-            night: nightsByDay[i],
+            weekdayLabel: _weekdayLabels[week[i].day.weekday % 7],
+            night: week[i].night,
             proportion: normalizeBarHeight(minutesByDay, i),
             isShortest: hasSpread && minutesByDay[i] != null && minutesByDay[i] == shortestMinutes,
             ink: ink,

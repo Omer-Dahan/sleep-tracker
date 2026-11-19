@@ -318,7 +318,7 @@ void main() {
         SqfliteNightRepository(),
         InMemoryNightRepository(),
       ]) {
-        final start = DateTime(2026, 1, 2, 0, 30);
+        final start = DateTime(2026, 1, 1, 20, 13);
         final end = DateTime(2026, 1, 2, 7);
         final night = await repository.upsertNight(
           start: start,
@@ -327,12 +327,20 @@ void main() {
         );
         final corrected = await repository.upsertNight(
           nightId: night.id,
-          start: DateTime(2026, 1, 1, 23, 45),
+          start: DateTime(2026, 1, 2, 0, 48),
           end: end,
           awakenings: 0,
           corrected: true,
         );
         expect(corrected.id, night.id);
+        expect(
+          (await repository.nightForSleepDate(DateTime(2026, 1, 1, 12)))?.id,
+          night.id,
+        );
+        expect(
+          await repository.nightForSleepDate(DateTime(2026, 1, 2, 12)),
+          isNull,
+        );
         expect(await repository.nightsSince(DateTime(2026)), hasLength(1));
         final after = await repository.upsertNight(
           start: start,

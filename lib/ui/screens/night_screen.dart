@@ -258,6 +258,12 @@ class _NightScreenState extends State<NightScreen> {
       return;
     }
 
+    ErrorLog.instance.trace(
+      'night.correction.saved',
+      'id=$id previous_start=${_savedStart.toLocal().toIso8601String()} '
+      'start=${finalStart.toLocal().toIso8601String()} end=${finalEnd.toLocal().toIso8601String()}',
+    );
+
     try {
       final tracker = CorrectionTracker(await SharedPreferences.getInstance());
       await tracker.recordCorrection('start', startDelta);

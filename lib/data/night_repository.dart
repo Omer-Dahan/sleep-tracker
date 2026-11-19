@@ -171,6 +171,10 @@ int countAwakenings(List<ScreenEvent> events, SleepWindow window) {
 /// Persists [Night]s (and their [NightSegment]s) and derives them from raw
 /// usage events via [findSleepWindow].
 abstract class NightRepository {
+  final _correctionRevision = ValueNotifier(0);
+
+  Listenable get corrections => _correctionRevision;
+
   /// The most recently recorded night, or null if none exist yet.
   Future<Night?> latestNight();
 
@@ -629,7 +633,7 @@ class SqfliteNightRepository extends NightRepository {
       createdAt: DateTime.now().toUtc(),
     );
 
-    return _run('upsertNight', (db) => db.transaction<Night>((txn) async {
+    final saved = await _run('upsertNight', (db) => db.transaction<Night>((txn) async {
       final existing = await txn.query(
         'nights',
         where: nightId == null ? 'sleep_date = ?' : 'id = ?',
@@ -668,6 +672,8 @@ class SqfliteNightRepository extends NightRepository {
 
       return night.copyWith(id: id);
     }));
+    if (corrected) _correctionRevision.value++;
+    return saved;
   }
 }
 
@@ -750,6 +756,7 @@ class InMemoryNightRepository extends NightRepository {
     }
     _sleepDates.putIfAbsent(night.id!, () => sleepDateKey(start));
     _segmentsByNightId[night.id!] = segments;
+    if (corrected) _correctionRevision.value++;
     return night;
   }
 

@@ -233,6 +233,44 @@ void main() {
     expect(find.text(AppStrings.todaySleepDuration), findsNothing);
   });
 
+  testWidgets('returning after a midnight correction refreshes the same week row', (tester) async {
+    final repository = InMemoryNightRepository();
+    final today = DateTime.now();
+    final sleepDay = DateTime(today.year, today.month, today.day - 1, 12);
+    final start = DateTime(today.year, today.month, today.day - 1, 23);
+    final end = DateTime(today.year, today.month, today.day, 6);
+    final night = await repository.upsertNight(start: start, end: end, awakenings: 0);
+
+    await tester.pumpWidget(_wrap(TodayScreen(repository: repository, usageSource: FakeUsageSource())));
+    await tester.pumpAndSettle();
+    final weekday = ['א', 'ב', 'ג', 'ד', 'ה', 'ו', 'ש'][sleepDay.weekday % 7];
+    final weekRow = find.text(weekday);
+    await tester.scrollUntilVisible(weekRow, 200);
+    await tester.tap(weekRow);
+    await tester.pumpAndSettle();
+
+    final startHandle = find.byWidgetPredicate(
+      (widget) => widget is GestureDetector && widget.onHorizontalDragStart != null,
+    ).first;
+    await tester.drag(startHandle, const Offset(100, 0));
+    await tester.pumpAndSettle();
+
+    final saved = (await repository.nightForSleepDate(sleepDay))!;
+    expect(saved.id, night.id);
+    expect(saved.corrected, isTrue);
+    expect(saved.startUtc.toLocal().day, today.day);
+    expect(await repository.nightForSleepDate(DateTime(today.year, today.month, today.day, 12)), isNull);
+    expect(await repository.nightsSince(sleepDay), hasLength(1));
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text(_formatHoursMinutesForTest(saved.duration)), findsAtLeastNWidgets(1));
+    await tester.scrollUntilVisible(weekRow, 200);
+    await tester.tap(weekRow);
+    await tester.pumpAndSettle();
+    expect(tester.widget<NightScreen>(find.byType(NightScreen)).night.startUtc, saved.startUtc);
+  });
+
   testWidgets('renders seeded data in dark theme', (tester) async {
     final repository = await _seededRepository();
     await tester.pumpWidget(_wrap(TodayScreen(repository: repository, usageSource: FakeUsageSource()), theme: AppTheme.dark()));
