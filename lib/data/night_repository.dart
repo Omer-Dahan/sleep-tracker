@@ -37,18 +37,25 @@ class Night {
     this.id,
     required this.startUtc,
     required this.endUtc,
-    required this.awakenings,
+    required int awakenings,
+    this.breaks = const [],
     this.corrected = false,
     required this.createdAt,
     this.sensorSupported,
     this.sensorConfidence,
     this.sensorConflict,
-  });
+  }) : detectedAwakenings = awakenings;
 
   final int? id;
   final DateTime startUtc;
   final DateTime endUtc;
-  final int awakenings;
+  final int detectedAwakenings;
+  final List<NightBreak> breaks;
+
+  int get awakenings => detectedAwakenings + breaks.length;
+
+  Duration get awakeBreakDuration =>
+      breaks.fold(Duration.zero, (total, pause) => total + pause.duration);
   final bool corrected;
   final DateTime createdAt;
 
@@ -64,7 +71,7 @@ class Night {
   /// been checked against sensor data yet.
   final bool? sensorConflict;
 
-  Duration get duration => endUtc.difference(startUtc);
+  Duration get duration => endUtc.difference(startUtc) - awakeBreakDuration;
 
   Night copyWith({
     int? id,
@@ -72,11 +79,13 @@ class Night {
     bool? sensorSupported,
     double? sensorConfidence,
     bool? sensorConflict,
+    List<NightBreak>? breaks,
   }) => Night(
     id: id ?? this.id,
     startUtc: startUtc,
     endUtc: endUtc,
-    awakenings: awakenings,
+    awakenings: detectedAwakenings,
+    breaks: breaks ?? this.breaks,
     corrected: corrected ?? this.corrected,
     createdAt: createdAt,
     sensorSupported: sensorSupported ?? this.sensorSupported,
@@ -87,7 +96,7 @@ class Night {
   Map<String, Object?> _toRow() => {
     'start_utc': startUtc.toUtc().millisecondsSinceEpoch,
     'end_utc': endUtc.toUtc().millisecondsSinceEpoch,
-    'awakenings': awakenings,
+    'awakenings': detectedAwakenings,
     'corrected': corrected ? 1 : 0,
     'created_at': createdAt.toUtc().millisecondsSinceEpoch,
   };
@@ -116,6 +125,23 @@ class Night {
         ? null
         : (row['sensor_conflict'] as int) != 0,
   );
+}
+
+class NightBreak {
+  const NightBreak({required this.startUtc, required this.endUtc});
+
+  final DateTime startUtc;
+  final DateTime endUtc;
+
+  Duration get duration => endUtc.difference(startUtc);
+
+  bool fits(DateTime start, DateTime end) =>
+      !startUtc.isBefore(start) &&
+      !endUtc.isAfter(end) &&
+      endUtc.millisecondsSinceEpoch > startUtc.millisecondsSinceEpoch;
+
+  bool overlaps(NightBreak other) =>
+      startUtc.isBefore(other.endUtc) && endUtc.isAfter(other.startUtc);
 }
 
 /// A screen-off to screen-on segment that makes up part of a [Night].
@@ -205,6 +231,19 @@ abstract class NightRepository {
     bool overwriteCorrected = true,
     int? nightId,
   });
+
+  Future<Night> addBreak(int nightId, NightBreak pause);
+
+  Future<Night> removeBreak(int nightId, NightBreak pause);
+
+  void _validateBreak(Night night, NightBreak pause) {
+    if (!pause.fits(night.startUtc, night.endUtc) ||
+        night.breaks.any(pause.overlaps)) {
+      throw ArgumentError(
+        'The break must fit inside the night without overlapping another break',
+      );
+    }
+  }
 
   /// The screen-off [NightSegment]s recorded for the night with [nightId].
   Future<List<NightSegment>> segmentsForNight(int nightId);
@@ -418,7 +457,7 @@ Future<Database> _openWithSchema() async {
   final path = p.join(dir, 'sheket.db');
   return openDatabase(
       path,
-      version: 3,
+      version: 4,
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
           await db.execute("ALTER TABLE nights ADD COLUMN sleep_date TEXT");
@@ -457,6 +496,7 @@ Future<Database> _openWithSchema() async {
           await db.execute("ALTER TABLE nights ADD COLUMN sensor_confidence REAL");
           await db.execute("ALTER TABLE nights ADD COLUMN sensor_conflict INTEGER");
         }
+        if (oldVersion < 4) await _createNightBreaks(db);
       },
       onCreate: (db, version) async {
         await db.execute('''
@@ -482,12 +522,22 @@ Future<Database> _openWithSchema() async {
             FOREIGN KEY (night_id) REFERENCES nights (id) ON DELETE CASCADE
           )
         ''');
+        await _createNightBreaks(db);
       },
     );
 }
 
+Future<void> _createNightBreaks(Database db) => db.execute('''
+  CREATE TABLE night_breaks (
+    night_id INTEGER NOT NULL REFERENCES nights (id) ON DELETE CASCADE,
+    start_utc INTEGER NOT NULL,
+    end_utc INTEGER NOT NULL CHECK (end_utc > start_utc),
+    PRIMARY KEY (night_id, start_utc)
+  )
+''');
+
 /// sqflite-backed [NightRepository] over the shared [SheketDatabase] handle
-/// (a local `sheket.db` with a `nights` table and a `segments` table).
+/// for the local `sheket.db` file.
 class SqfliteNightRepository extends NightRepository {
   SqfliteNightRepository({Database? database}) : _injectedDb = database;
 
@@ -501,40 +551,140 @@ class SqfliteNightRepository extends NightRepository {
 
   @override
   Future<Night?> nightForSleepDate(DateTime noon) async {
-    final rows = await _run(
+    final nights = await _readNights(
       'nightForSleepDate',
-      (db) => db.query(
-        'nights',
-        where: 'sleep_date = ?',
-        whereArgs: [sleepDateKey(noon)],
-        limit: 1,
-      ),
+      where: 'sleep_date = ?',
+      whereArgs: [sleepDateKey(noon)],
+      orderBy: 'id',
+      limit: 1,
     );
-    return rows.isEmpty ? null : Night._fromRow(rows.single);
+    return nights.firstOrNull;
   }
 
   @override
   Future<Night?> latestNight() async {
-    final rows = await _run(
+    final nights = await _readNights(
       'latestNight',
-      (db) => db.query('nights', orderBy: 'start_utc DESC', limit: 1),
+      orderBy: 'start_utc DESC',
+      limit: 1,
     );
-    if (rows.isEmpty) return null;
-    return Night._fromRow(rows.first);
+    return nights.firstOrNull;
   }
 
   @override
-  Future<List<Night>> nightsSince(DateTime since) async {
-    final rows = await _run(
-      'nightsSince',
-      (db) => db.query(
-        'nights',
-        where: 'start_utc >= ?',
-        whereArgs: [since.toUtc().millisecondsSinceEpoch],
-        orderBy: 'start_utc ASC',
+  Future<List<Night>> nightsSince(DateTime since) => _readNights(
+    'nightsSince',
+    where: 'start_utc >= ?',
+    whereArgs: [since.millisecondsSinceEpoch],
+    orderBy: 'start_utc ASC',
+  );
+
+  Future<List<Night>> _readNights(
+    String label, {
+    String? where,
+    List<Object>? whereArgs,
+    required String orderBy,
+    int? limit,
+  }) => _run(label, (db) async {
+    final rows = await db.rawQuery(
+      'SELECT night.*, pause.start_utc AS break_start, pause.end_utc AS break_end '
+      'FROM (SELECT * FROM nights '
+      '${where == null ? '' : 'WHERE $where '}'
+      'ORDER BY $orderBy ${limit == null ? '' : 'LIMIT $limit'}) AS night '
+      'LEFT JOIN night_breaks AS pause ON pause.night_id = night.id '
+      'ORDER BY night.$orderBy, pause.start_utc',
+      whereArgs,
+    );
+    final nights = <int, Night>{};
+    final breaks = <int, List<NightBreak>>{};
+    for (final row in rows) {
+      final id = row['id']! as int;
+      nights.putIfAbsent(id, () => Night._fromRow(row));
+      final start = row['break_start'] as int?;
+      if (start != null) {
+        (breaks[id] ??= []).add(
+          _breakFromEpoch(start, row['break_end']! as int),
+        );
+      }
+    }
+    return [
+      for (final night in nights.values)
+        if (breaks[night.id] case final pauses?)
+          night.copyWith(breaks: List.unmodifiable(pauses))
+        else
+          night,
+    ];
+  });
+
+  Future<Night> _withBreaks(Transaction txn, Map<String, Object?> row) async {
+    final breaks = await txn.query(
+      'night_breaks',
+      where: 'night_id = ?',
+      whereArgs: [row['id']],
+      orderBy: 'start_utc',
+    );
+    return Night._fromRow(row).copyWith(
+      breaks: List.unmodifiable(
+        breaks.map(
+          (pause) => _breakFromEpoch(
+            pause['start_utc']! as int,
+            pause['end_utc']! as int,
+          ),
+        ),
       ),
     );
-    return rows.map(Night._fromRow).toList();
+  }
+
+  NightBreak _breakFromEpoch(int start, int end) => NightBreak(
+    startUtc: DateTime.fromMillisecondsSinceEpoch(start, isUtc: true),
+    endUtc: DateTime.fromMillisecondsSinceEpoch(end, isUtc: true),
+  );
+
+  @override
+  Future<Night> addBreak(int nightId, NightBreak pause) =>
+      _changeBreaks(nightId, (txn, night) async {
+        _validateBreak(night, pause);
+        await txn.insert('night_breaks', {
+          'night_id': nightId,
+          'start_utc': pause.startUtc.millisecondsSinceEpoch,
+          'end_utc': pause.endUtc.millisecondsSinceEpoch,
+        });
+      });
+
+  @override
+  Future<Night> removeBreak(int nightId, NightBreak pause) => _changeBreaks(
+    nightId,
+    (txn, night) => txn.delete(
+      'night_breaks',
+      where: 'night_id = ? AND start_utc = ? AND end_utc = ?',
+      whereArgs: [
+        nightId,
+        pause.startUtc.millisecondsSinceEpoch,
+        pause.endUtc.millisecondsSinceEpoch,
+      ],
+    ),
+  );
+
+  Future<Night> _changeBreaks(
+    int nightId,
+    Future<void> Function(Transaction, Night) change,
+  ) async {
+    final night = await _run(
+      'changeBreaks',
+      (db) => db.transaction((txn) async {
+        final rows = await txn.query(
+          'nights',
+          where: 'id = ?',
+          whereArgs: [nightId],
+        );
+        if (rows.isEmpty) throw StateError('Night $nightId no longer exists');
+        final row = rows.single;
+        await change(txn, await _withBreaks(txn, row));
+        return _withBreaks(txn, row);
+      }),
+    );
+    _correctionRevision.value++;
+    return night;
   }
 
   @override
@@ -633,45 +783,57 @@ class SqfliteNightRepository extends NightRepository {
       createdAt: DateTime.now().toUtc(),
     );
 
-    final saved = await _run('upsertNight', (db) => db.transaction<Night>((txn) async {
-      final existing = await txn.query(
-        'nights',
-        where: nightId == null ? 'sleep_date = ?' : 'id = ?',
-        whereArgs: [nightId ?? key],
-        limit: 1,
-      );
-
-      if (nightId != null && existing.isEmpty) {
-        throw StateError("Night $nightId no longer exists");
-      }
-      int id;
-      if (existing.isNotEmpty) {
-        final existingNight = Night._fromRow(existing.first);
-        if (existingNight.corrected && !overwriteCorrected) {
-          return existingNight;
-        }
-        id = existingNight.id!;
-        await txn.update(
+    final saved = await _run(
+      'upsertNight',
+      (db) => db.transaction<Night>((txn) async {
+        final existing = await txn.query(
           'nights',
-          night._toRow(),
-          where: 'id = ?',
-          whereArgs: [id],
+          where: nightId == null ? 'sleep_date = ?' : 'id = ?',
+          whereArgs: [nightId ?? key],
+          limit: 1,
         );
-        await txn.delete('segments', where: 'night_id = ?', whereArgs: [id]);
-      } else {
-        id = await txn.insert('nights', {...night._toRow(), 'sleep_date': key});
-      }
 
-      for (final segment in segments) {
-        await txn.insert('segments', {
-          'night_id': id,
-          'start_utc': segment.startUtc.toUtc().millisecondsSinceEpoch,
-          'end_utc': segment.endUtc.toUtc().millisecondsSinceEpoch,
-        });
-      }
+        if (nightId != null && existing.isEmpty) {
+          throw StateError("Night $nightId no longer exists");
+        }
+        int id;
+        List<NightBreak> breaks = const [];
+        if (existing.isNotEmpty) {
+          final existingNight = await _withBreaks(txn, existing.first);
+          if (existingNight.corrected && !overwriteCorrected) {
+            return existingNight;
+          }
+          breaks = existingNight.breaks;
+          if (breaks.any((pause) => !pause.fits(start, end))) {
+            if (!overwriteCorrected) return existingNight;
+            throw ArgumentError('The night must contain its awake breaks');
+          }
+          id = existingNight.id!;
+          await txn.update(
+            'nights',
+            night._toRow(),
+            where: 'id = ?',
+            whereArgs: [id],
+          );
+          await txn.delete('segments', where: 'night_id = ?', whereArgs: [id]);
+        } else {
+          id = await txn.insert('nights', {
+            ...night._toRow(),
+            'sleep_date': key,
+          });
+        }
 
-      return night.copyWith(id: id);
-    }));
+        for (final segment in segments) {
+          await txn.insert('segments', {
+            'night_id': id,
+            'start_utc': segment.startUtc.toUtc().millisecondsSinceEpoch,
+            'end_utc': segment.endUtc.toUtc().millisecondsSinceEpoch,
+          });
+        }
+
+        return night.copyWith(id: id, breaks: breaks);
+      }),
+    );
     if (corrected) _correctionRevision.value++;
     return saved;
   }
@@ -684,6 +846,41 @@ class InMemoryNightRepository extends NightRepository {
   final Map<int, List<NightSegment>> _segmentsByNightId = {};
   int _nextId = 1;
   final Map<int, String> _sleepDates = {};
+
+  @override
+  Future<Night> addBreak(int nightId, NightBreak pause) async =>
+      _changeBreaks(nightId, (night) {
+        _validateBreak(night, pause);
+        return night.copyWith(
+          breaks: List.unmodifiable(
+            [...night.breaks, pause]
+              ..sort((a, b) => a.startUtc.compareTo(b.startUtc)),
+          ),
+        );
+      });
+
+  @override
+  Future<Night> removeBreak(int nightId, NightBreak pause) async =>
+      _changeBreaks(
+        nightId,
+        (night) => night.copyWith(
+          breaks: List.unmodifiable(
+            night.breaks.where(
+              (entry) =>
+                  entry.startUtc != pause.startUtc ||
+                  entry.endUtc != pause.endUtc,
+            ),
+          ),
+        ),
+      );
+
+  Night _changeBreaks(int nightId, Night Function(Night) change) {
+    final index = _nights.indexWhere((night) => night.id == nightId);
+    if (index < 0) throw StateError('Night $nightId no longer exists');
+    final night = _nights[index] = change(_nights[index]);
+    _correctionRevision.value++;
+    return night;
+  }
 
   @override
   Future<List<NightSegment>> segmentsForNight(int nightId) async {
@@ -737,7 +934,13 @@ class InMemoryNightRepository extends NightRepository {
     }
 
     final existing = index >= 0 ? _nights[index] : null;
+    final breaks = existing?.breaks ?? const <NightBreak>[];
+    if (breaks.any((pause) => !pause.fits(start, end))) {
+      if (!overwriteCorrected) return existing!;
+      throw ArgumentError('The night must contain its awake breaks');
+    }
     final night = Night(
+      breaks: breaks,
       id: existing?.id ?? _nextId++,
       startUtc: start.toUtc(),
       endUtc: end.toUtc(),

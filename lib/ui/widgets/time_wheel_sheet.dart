@@ -3,7 +3,6 @@ import 'package:flutter/services.dart';
 
 import '../theme/tokens.dart';
 
-const _minuteStep = 5;
 const _rowHeight = 48.0;
 const _wheelWidth = 72.0;
 
@@ -11,6 +10,7 @@ Future<TimeOfDay?> showTimeWheelSheet(
   BuildContext context, {
   required TimeOfDay initial,
   required String title,
+  bool exactMinutes = false,
 }) {
   return showModalBottomSheet<TimeOfDay>(
     context: context,
@@ -19,15 +19,24 @@ Future<TimeOfDay?> showTimeWheelSheet(
     showDragHandle: false,
     useSafeArea: true,
     isScrollControlled: true,
-    builder: (context) => _TimeWheelSheet(initial: initial, title: title),
+    builder: (context) => _TimeWheelSheet(
+      initial: initial,
+      title: title,
+      minuteStep: exactMinutes ? 1 : 5,
+    ),
   );
 }
 
 class _TimeWheelSheet extends StatefulWidget {
-  const _TimeWheelSheet({required this.initial, required this.title});
+  const _TimeWheelSheet({
+    required this.initial,
+    required this.title,
+    required this.minuteStep,
+  });
 
   final TimeOfDay initial;
   final String title;
+  final int minuteStep;
 
   @override
   State<_TimeWheelSheet> createState() => _TimeWheelSheetState();
@@ -38,7 +47,7 @@ class _TimeWheelSheetState extends State<_TimeWheelSheet> {
     initialItem: widget.initial.hour,
   );
   late final _minutes = FixedExtentScrollController(
-    initialItem: widget.initial.minute ~/ _minuteStep,
+    initialItem: widget.initial.minute ~/ widget.minuteStep,
   );
 
   @override
@@ -53,7 +62,7 @@ class _TimeWheelSheetState extends State<_TimeWheelSheet> {
       context,
       TimeOfDay(
         hour: _hours.selectedItem,
-        minute: _minutes.selectedItem * _minuteStep,
+        minute: _minutes.selectedItem * widget.minuteStep,
       ),
     );
   }
@@ -146,8 +155,8 @@ class _TimeWheelSheetState extends State<_TimeWheelSheet> {
                       _TimeWheel(
                         label: 'דקות',
                         controller: _minutes,
-                        count: 60 ~/ _minuteStep,
-                        step: _minuteStep,
+                        count: 60 ~/ widget.minuteStep,
+                        step: widget.minuteStep,
                       ),
                     ],
                   ),

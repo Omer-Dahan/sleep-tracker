@@ -300,10 +300,10 @@ const _headerMonthNames = [
 
 /// Midpoints of the recorded gaps between consecutive sleep [segments],
 /// clipped to [night]'s own window, used to mark awakenings on the night
-/// band. Derived from the same stored segments as [Night.awakenings] itself,
-/// so the marks and the hero line's count can never disagree.
+/// band. Derived from the same stored segments as [Night.detectedAwakenings] itself,
+/// so these marks reflect the detected awakenings.
 List<DateTime> _awakeningMarksFor(Night night, List<NightSegment> segments) {
-  if (night.awakenings == 0) return const [];
+  if (night.detectedAwakenings == 0) return const [];
   final sorted = [...segments]..sort((a, b) => a.startUtc.compareTo(b.startUtc));
   final marks = <DateTime>[];
   for (var i = 0; i < sorted.length - 1; i++) {
@@ -313,7 +313,7 @@ List<DateTime> _awakeningMarksFor(Night night, List<NightSegment> segments) {
       marks.add(gapStart.add(gapEnd.difference(gapStart) ~/ 2));
     }
   }
-  return marks.take(night.awakenings).toList();
+  return marks.take(night.detectedAwakenings).toList();
 }
 
 /// The entrance choreography's timing, all as offsets in milliseconds within

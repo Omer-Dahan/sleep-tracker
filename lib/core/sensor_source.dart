@@ -364,7 +364,8 @@ NightCorroboration corroborateNight(Night night, List<SensorEvent> events) {
   }
   flush();
 
-  final overlapRatio = (overlap.inMilliseconds / night.duration.inMilliseconds)
+  final window = night.endUtc.difference(night.startUtc);
+  final overlapRatio = (overlap.inMilliseconds / window.inMilliseconds)
       .clamp(0.0, 1.0);
   final meanConfidence = classifications.isEmpty
       ? 0.0

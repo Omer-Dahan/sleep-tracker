@@ -16,6 +16,7 @@ import '../../core/reminder_planner.dart';
 import '../../core/sensor_source.dart';
 import '../../core/sleep_window_preference.dart';
 import '../../core/usage_source.dart';
+import '../../data/night_csv.dart';
 import '../../data/night_repository.dart';
 import '../strings.dart';
 import '../theme/tokens.dart';
@@ -646,20 +647,9 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
         return;
       }
 
-      final buffer = StringBuffer('תאריך,שעת שכיבה,שעת יקיצה,משך בדקות,התעוררויות\n');
-      for (final night in nights) {
-        final start = night.startUtc.toLocal();
-        final end = night.endUtc.toLocal();
-        final date =
-            '${start.year}-${start.month.toString().padLeft(2, '0')}-${start.day.toString().padLeft(2, '0')}';
-        buffer.writeln(
-          '$date,${_clockLabel(start)},${_clockLabel(end)},${night.duration.inMinutes},${night.awakenings}',
-        );
-      }
-
       final dir = await getTemporaryDirectory();
       final file = File('${dir.path}/sheket_nights.csv');
-      await file.writeAsString(buffer.toString());
+      await file.writeAsString(encodeNightsCsv(nights));
       await Share.shareXFiles([XFile(file.path)], text: AppStrings.settingsExportShareText);
     } catch (_) {
       if (mounted) {

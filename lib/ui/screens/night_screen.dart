@@ -12,6 +12,7 @@ import '../../data/night_repository.dart';
 import '../strings.dart';
 import '../theme/motion.dart';
 import '../theme/tokens.dart';
+import '../widgets/time_wheel_sheet.dart';
 import 'timeline_layout.dart';
 
 /// Tracks recent start/end corrections in shared_preferences and, once three
@@ -87,7 +88,7 @@ class NightScreen extends StatefulWidget {
   State<NightScreen> createState() => _NightScreenState();
 }
 
-enum _SaveFailure { missingNight, database, unexpected }
+enum _SaveFailure { missingNight, database, unexpected, excludesBreak }
 
 class _NightScreenState extends State<NightScreen> {
   late DateTime _start;
@@ -96,6 +97,13 @@ class _NightScreenState extends State<NightScreen> {
   late DateTime _savedEnd;
   late DateTime _rangeStart;
   late DateTime _rangeEnd;
+
+  late Night _night;
+  bool _editingBreak = false;
+  bool _changingBreak = false;
+  TimeOfDay? _breakStart;
+  TimeOfDay? _breakEnd;
+  String? _breakError;
 
   List<NightSegment> _segments = const [];
   bool _loading = true;
@@ -113,12 +121,14 @@ class _NightScreenState extends State<NightScreen> {
         ? recorded
         : _defaultMinSelection;
   }
+
   static const _rangePadding = Duration(hours: 3);
 
   @override
   void initState() {
     super.initState();
-    _start = widget.night.startUtc;
+    _night = widget.night;
+    _start = _night.startUtc;
     _end = widget.night.endUtc;
     _savedStart = widget.night.startUtc;
     _savedEnd = widget.night.endUtc;
@@ -193,13 +203,11 @@ class _NightScreenState extends State<NightScreen> {
 
   /// Midpoints of the recorded gaps between consecutive sleep segments,
   /// clipped to the selection, used to mark awakenings on the timeline.
-  /// Derived from [widget.night.awakenings] itself (both the count and the
+  /// Derived from [_night.detectedAwakenings] itself (both the count and the
   /// candidate gaps come from the same stored segments) so the marks and
-  /// the summary count can never disagree; a zero-awakening night always
-  /// draws none, even while dragging the selection past the recorded
-  /// segments into the surrounding padding.
+  /// the detected count agree. Manually entered breaks have their own gaps.
   List<DateTime> get _awakeningMarks {
-    if (widget.night.awakenings == 0) return const [];
+    if (_night.detectedAwakenings == 0) return const [];
     final sorted = [..._segments]
       ..sort((a, b) => a.startUtc.compareTo(b.startUtc));
     final marks = <DateTime>[];
@@ -212,7 +220,7 @@ class _NightScreenState extends State<NightScreen> {
         marks.add(overlapStart.add(overlapEnd.difference(overlapStart) ~/ 2));
       }
     }
-    return marks.take(widget.night.awakenings).toList();
+    return marks.take(_night.detectedAwakenings).toList();
   }
 
   List<NightSegment> get _screenOnBlocks =>
@@ -240,17 +248,18 @@ class _NightScreenState extends State<NightScreen> {
     }
 
     try {
-      await widget.repository.upsertNight(
+      _night = await widget.repository.upsertNight(
         nightId: id,
         start: finalStart,
         end: finalEnd,
-        awakenings: widget.night.awakenings,
+        awakenings: _night.detectedAwakenings,
         segments: _segments,
         corrected: true,
       );
     } catch (error) {
       ErrorLog.instance.trace('night.correction.save', error.toString());
       _showSaveFailure(switch (error) {
+        ArgumentError() => _SaveFailure.excludesBreak,
         StateError() => _SaveFailure.missingNight,
         DatabaseException() => _SaveFailure.database,
         _ => _SaveFailure.unexpected,
@@ -261,7 +270,7 @@ class _NightScreenState extends State<NightScreen> {
     ErrorLog.instance.trace(
       'night.correction.saved',
       'id=$id previous_start=${_savedStart.toLocal().toIso8601String()} '
-      'start=${finalStart.toLocal().toIso8601String()} end=${finalEnd.toLocal().toIso8601String()}',
+          'start=${finalStart.toLocal().toIso8601String()} end=${finalEnd.toLocal().toIso8601String()}',
     );
 
     try {
@@ -285,8 +294,126 @@ class _NightScreenState extends State<NightScreen> {
     if (!mounted) return;
     setState(() {
       _saving = false;
+      if (failure == _SaveFailure.excludesBreak) {
+        _start = _savedStart;
+        _end = _savedEnd;
+      }
       _saveFailure = failure;
     });
+  }
+
+  Future<void> _pickBreakTime({required bool start}) async {
+    final initial = start ? _breakStart : _breakEnd;
+    final midpoint = _savedStart.add(_savedEnd.difference(_savedStart) ~/ 2);
+    final picked = await showTimeWheelSheet(
+      context,
+      initial: initial ?? TimeOfDay.fromDateTime(midpoint.toLocal()),
+      title: start ? 'תחילת ההפסקה' : 'סיום ההפסקה',
+      exactMinutes: true,
+    );
+    if (!mounted || picked == null) return;
+    setState(() {
+      if (start) {
+        _breakStart = picked;
+      } else {
+        _breakEnd = picked;
+      }
+      _breakError = null;
+    });
+  }
+
+  DateTime? _timeWithinNight(TimeOfDay time, DateTime earliest) {
+    final start = earliest.toLocal();
+    final end = _savedEnd.toLocal();
+    var day = DateTime(start.year, start.month, start.day);
+    while (!day.isAfter(end)) {
+      final candidate = DateTime(
+        day.year,
+        day.month,
+        day.day,
+        time.hour,
+        time.minute,
+      );
+      if (candidate.hour == time.hour &&
+          candidate.minute == time.minute &&
+          !candidate.isBefore(earliest) &&
+          !candidate.isAfter(end)) {
+        return candidate.toUtc();
+      }
+      day = DateTime(day.year, day.month, day.day + 1);
+    }
+    return null;
+  }
+
+  void _confirmBreak() {
+    final start = _timeWithinNight(_breakStart!, _savedStart);
+    final end = start == null
+        ? null
+        : _timeWithinNight(
+            _breakEnd!,
+            start.add(const Duration(milliseconds: 1)),
+          );
+    if (start == null || end == null) {
+      setState(
+        () => _breakError =
+            'בחר שעות בתוך הלילה, כך שסיום ההפסקה יהיה אחרי תחילתה.',
+      );
+      return;
+    }
+    final pause = NightBreak(startUtc: start, endUtc: end);
+    if (_night.breaks.any(pause.overlaps)) {
+      setState(() => _breakError = 'הזמן שבחרת חופף להפסקה שכבר רשמת.');
+      return;
+    }
+    _changeBreak(pause);
+  }
+
+  Future<void> _changeBreak(NightBreak pause, {bool remove = false}) async {
+    setState(() {
+      _changingBreak = true;
+      _breakError = null;
+    });
+    try {
+      final id = _night.id!;
+      final night = remove
+          ? await widget.repository.removeBreak(id, pause)
+          : await widget.repository.addBreak(id, pause);
+      if (!mounted) return;
+      setState(() {
+        _night = night;
+        if (!remove) {
+          _editingBreak = false;
+          _breakStart = null;
+          _breakEnd = null;
+        }
+      });
+    } on ArgumentError {
+      if (mounted) {
+        setState(
+          () => _breakError = 'בחר הפסקה בתוך הלילה שאינה חופפת להפסקה אחרת.',
+        );
+      }
+    } catch (error) {
+      ErrorLog.instance.trace('night.break.save', error.toString());
+      if (mounted) {
+        setState(() => _breakError = 'לא הצלחנו לעדכן את ההפסקה. נסה שוב.');
+      }
+    } finally {
+      if (mounted) setState(() => _changingBreak = false);
+    }
+  }
+
+  Widget _breakTimeButton({required bool start}) {
+    final time = start ? _breakStart : _breakEnd;
+    final label = start ? 'תחילת ההפסקה' : 'סיום ההפסקה';
+    return TextButton(
+      onPressed: _changingBreak ? null : () => _pickBreakTime(start: start),
+      child: Text(
+        time == null
+            ? label
+            : '$label ${_twoDigits(time.hour)}:${_twoDigits(time.minute)}',
+      ),
+    );
   }
 
   @override
@@ -297,7 +424,16 @@ class _NightScreenState extends State<NightScreen> {
     final muted = Theme.of(context).colorScheme.onSurface
         .withValues(alpha: 0.6);
     final unchanged = _start == _savedStart && _end == _savedEnd;
+    final breaks = _night.breaks
+        .where((pause) => pause.fits(_start, _end))
+        .toList();
+    final breakDuration = breaks.fold(
+      Duration.zero,
+      (total, pause) => total + pause.duration,
+    );
+    final duration = _end.difference(_start) - breakDuration;
     final status = switch (_saveFailure) {
+      _SaveFailure.excludesBreak => 'טווח השינה צריך לכלול את הפסקות הערות.',
       _SaveFailure.missingNight => AppStrings.nightSaveMissing,
       _SaveFailure.database => AppStrings.nightSaveDatabase,
       _SaveFailure.unexpected => AppStrings.nightSaveUnexpected,
@@ -328,11 +464,17 @@ class _NightScreenState extends State<NightScreen> {
                           ),
                           const SizedBox(height: AppSpacing.xl),
                           Text(
-                            '${_formatHoursMinutes(_end.difference(_start))} · ${_awakeningsLabel(widget.night.awakenings)}',
+                            '${_formatHoursMinutes(duration)} · ${_awakeningsLabel(_night.detectedAwakenings + breaks.length)}',
                             style: Theme.of(context).textTheme.bodyLarge
                                 ?.copyWith(color: muted),
                             textAlign: TextAlign.center,
                           ),
+                          if (breakDuration > Duration.zero)
+                            Text(
+                              '${_formatHoursMinutes(breakDuration)} ערות בהפסקות',
+                              textAlign: TextAlign.center,
+                              style: Theme.of(context).textTheme.bodyMedium,
+                            ),
                           const SizedBox(height: AppSpacing.xl),
                           Container(
                             padding: const EdgeInsets.all(AppSpacing.lg),
@@ -348,7 +490,10 @@ class _NightScreenState extends State<NightScreen> {
                                 _maybeHero(
                                   widget.heroTag,
                                   IgnorePointer(
-                                    ignoring: _saving,
+                                    ignoring:
+                                        _saving ||
+                                        _changingBreak ||
+                                        _editingBreak,
                                     child: AnimatedSwitcher(
                                       duration: reduceMotion(context)
                                           ? Duration.zero
@@ -369,6 +514,7 @@ class _NightScreenState extends State<NightScreen> {
                                               end: _end,
                                               screenOnBlocks: _screenOnBlocks,
                                               awakeningMarks: _awakeningMarks,
+                                              breaks: breaks,
                                               draggingStart: _draggingStart,
                                               draggingEnd: _draggingEnd,
                                               fractionOf: _fractionOf,
@@ -404,6 +550,28 @@ class _NightScreenState extends State<NightScreen> {
                                   rangeEnd: _rangeEnd,
                                   fractionOf: _fractionOf,
                                 ),
+                                for (final pause in _night.breaks)
+                                  Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          '${_formatTime(pause.startUtc)} עד ${_formatTime(pause.endUtc)}',
+                                        ),
+                                      ),
+                                      TextButton(
+                                        onPressed:
+                                            _saving ||
+                                                _changingBreak ||
+                                                _editingBreak
+                                            ? null
+                                            : () => _changeBreak(
+                                                pause,
+                                                remove: true,
+                                              ),
+                                        child: const Text('הסרת הפסקה'),
+                                      ),
+                                    ],
+                                  ),
                                 const SizedBox(height: AppSpacing.lg),
                                 if (!_isEmptySelection) ...[
                                   Text(
@@ -416,11 +584,68 @@ class _NightScreenState extends State<NightScreen> {
                                   const SizedBox(height: AppSpacing.md),
                                 ],
                                 const _Legend(),
+                                if (_night.id != null && !_isEmptySelection)
+                                  TextButton(
+                                    onPressed:
+                                        _saving ||
+                                            _changingBreak ||
+                                            _editingBreak ||
+                                            !unchanged
+                                        ? null
+                                        : () => setState(() {
+                                            _editingBreak = true;
+                                            _breakError = null;
+                                          }),
+                                    child: const Text('הוספת הפסקת ערות'),
+                                  ),
+                                if (_editingBreak) ...[
+                                  _breakTimeButton(start: true),
+                                  _breakTimeButton(start: false),
+                                  Wrap(
+                                    alignment: WrapAlignment.center,
+                                    spacing: AppSpacing.md,
+                                    children: [
+                                      TextButton(
+                                        onPressed: _changingBreak
+                                            ? null
+                                            : () => setState(() {
+                                                _editingBreak = false;
+                                                _breakStart = null;
+                                                _breakEnd = null;
+                                                _breakError = null;
+                                              }),
+                                        child: const Text('ביטול'),
+                                      ),
+                                      FilledButton(
+                                        onPressed:
+                                            _changingBreak ||
+                                                _breakStart == null ||
+                                                _breakEnd == null
+                                            ? null
+                                            : _confirmBreak,
+                                        child: const Text('שמירת הפסקה'),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                                if (_breakError case final error?)
+                                  Semantics(
+                                    liveRegion: true,
+                                    child: Text(
+                                      error,
+                                      style: TextStyle(
+                                        color: Theme.of(context)
+                                            .colorScheme
+                                            .error,
+                                      ),
+                                    ),
+                                  ),
                                 const SizedBox(height: AppSpacing.lg),
                                 Divider(color: cardBorder, height: 1),
                                 const SizedBox(height: AppSpacing.lg),
                                 OutlinedButton(
-                                  onPressed: _saving
+                                  onPressed:
+                                      _saving || _changingBreak || _editingBreak
                                       ? null
                                       : () => _markNotAsleep(
                                           NightSegment(
@@ -444,9 +669,19 @@ class _NightScreenState extends State<NightScreen> {
                                       ? Duration.zero
                                       : AppDurations.base,
                                   curve: AppCurves.standard,
-                                  opacity: (_saving || unchanged) ? 0.5 : 1.0,
+                                  opacity:
+                                      (_saving ||
+                                          _changingBreak ||
+                                          _editingBreak ||
+                                          unchanged)
+                                      ? 0.5
+                                      : 1.0,
                                   child: FilledButton(
-                                    onPressed: (_saving || unchanged)
+                                    onPressed:
+                                        (_saving ||
+                                            _changingBreak ||
+                                            _editingBreak ||
+                                            unchanged)
                                         ? null
                                         : _save,
                                     child: AnimatedSwitcher(
@@ -598,6 +833,7 @@ class _Timeline extends StatelessWidget {
     required this.end,
     required this.screenOnBlocks,
     required this.awakeningMarks,
+    required this.breaks,
     required this.draggingStart,
     required this.draggingEnd,
     required this.fractionOf,
@@ -616,6 +852,7 @@ class _Timeline extends StatelessWidget {
   final DateTime end;
   final List<NightSegment> screenOnBlocks;
   final List<DateTime> awakeningMarks;
+  final List<NightBreak> breaks;
   final bool draggingStart;
   final bool draggingEnd;
   final double Function(DateTime) fractionOf;
@@ -698,6 +935,10 @@ class _Timeline extends StatelessWidget {
                         )
                         .toList(),
                     awakeningFractions: awakeningMarks.map(fractionOf).toList(),
+                    breakFractions: [
+                      for (final pause in breaks)
+                        (fractionOf(pause.startUtc), fractionOf(pause.endUtc)),
+                    ],
                     selectionStartFraction: fractionOf(start),
                     selectionEndFraction: fractionOf(end),
                   ),
@@ -980,6 +1221,7 @@ class _TimelinePainter extends CustomPainter {
     required this.accent,
     required this.screenOnFractions,
     required this.awakeningFractions,
+    required this.breakFractions,
     required this.selectionStartFraction,
     required this.selectionEndFraction,
   });
@@ -987,6 +1229,7 @@ class _TimelinePainter extends CustomPainter {
   final Color accent;
   final List<(double, double)> screenOnFractions;
   final List<double> awakeningFractions;
+  final List<(double, double)> breakFractions;
   final double selectionStartFraction;
   final double selectionEndFraction;
 
@@ -1044,6 +1287,20 @@ class _TimelinePainter extends CustomPainter {
         awakeningPaint,
       );
     }
+    final marker = Paint()
+      ..color = accent
+      ..strokeWidth = 0;
+    for (final (start, end) in breakFractions) {
+      final left = start * size.width;
+      final right = end * size.width;
+      canvas.drawRect(
+        Rect.fromLTRB(left, 1, right, size.height - 1),
+        background,
+      );
+      for (final edge in [left, right]) {
+        canvas.drawLine(Offset(edge, 1), Offset(edge, size.height - 1), marker);
+      }
+    }
   }
 
   void _drawScreenOnBand(
@@ -1070,6 +1327,7 @@ class _TimelinePainter extends CustomPainter {
     if (oldDelegate.accent != accent) return true;
     return oldDelegate.screenOnFractions != screenOnFractions ||
         oldDelegate.awakeningFractions != awakeningFractions ||
+        oldDelegate.breakFractions != breakFractions ||
         oldDelegate.selectionStartFraction != selectionStartFraction ||
         oldDelegate.selectionEndFraction != selectionEndFraction;
   }
