@@ -20,6 +20,7 @@ import '../../data/night_repository.dart';
 import '../strings.dart';
 import '../theme/tokens.dart';
 import '../widgets/press_scale.dart';
+import '../widgets/time_wheel_sheet.dart';
 
 /// What, if anything, to tell the user under the Health Connect toggle.
 enum _HealthWriteStatus {
@@ -415,18 +416,14 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       '${time.minute.toString().padLeft(2, '0')}';
 
   Future<void> _pickSleepTime({required bool start}) async {
-    final selected = await showTimePicker(
-      context: context,
-      helpText: start
+    final selected = await showTimeWheelSheet(
+      context,
+      title: start
           ? AppStrings.settingsSleepWindowStart
           : AppStrings.settingsSleepWindowEnd,
-      initialTime: start
+      initial: start
           ? _sleepStart ?? const TimeOfDay(hour: 23, minute: 0)
           : _sleepEnd ?? const TimeOfDay(hour: 7, minute: 0),
-      builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
-        child: child!,
-      ),
     );
     if (!mounted || selected == null) return;
 
@@ -694,14 +691,10 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   }
 
   Future<void> _pickAlarmCap(ClockAlarm alarm) async {
-    final selected = await showTimePicker(
-      context: context,
-      helpText: 'לא אחרי',
-      initialTime: _timeOfDay(alarm.latestMinute),
-      builder: (context, child) => MediaQuery(
-        data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
-        child: child!,
-      ),
+    final selected = await showTimeWheelSheet(
+      context,
+      title: 'לא אחרי',
+      initial: _timeOfDay(alarm.latestMinute),
     );
     if (!mounted || selected == null) return;
     await alarm.update(latestMinute: selected.hour * 60 + selected.minute);

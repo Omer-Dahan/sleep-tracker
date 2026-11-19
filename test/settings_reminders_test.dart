@@ -98,8 +98,11 @@ void main() {
     expect(prefs.getStringList(SleepWindowPreference.key), ['1380', '420']);
 
     await tap(tester, find.widgetWithText(TextButton, '07:00'));
-    await tap(tester, find.byIcon(Icons.keyboard_outlined));
-    await tester.enterText(find.byType(TextField).first, '22');
+    final hours = find.byType(ListWheelScrollView).first;
+    (tester.widget<ListWheelScrollView>(hours).controller!
+            as FixedExtentScrollController)
+        .jumpToItem(22);
+    await tester.pumpAndSettle();
     await tap(tester, find.widgetWithText(TextButton, 'אישור'));
 
     expect(
@@ -114,6 +117,28 @@ void main() {
     tester.state<ScrollableState>(find.byType(Scrollable)).position.jumpTo(0);
     await tester.pumpAndSettle();
     expect(find.text('הטווח נלמד אוטומטית מהלילות שלך'), findsOneWidget);
+  });
+
+  testWidgets('editing the sleep start saves only on confirmation', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({
+      SleepWindowPreference.key: ['1380', '420'],
+    });
+    await pumpSettings(tester);
+    final prefs = await SharedPreferences.getInstance();
+    final start = find.widgetWithText(TextButton, '23:00');
+
+    await tap(tester, start);
+    await tap(tester, find.text('22'));
+    await tap(tester, find.text('ביטול'));
+    expect(prefs.getStringList(SleepWindowPreference.key), ['1380', '420']);
+
+    await tap(tester, start);
+    await tap(tester, find.text('22'));
+    await tap(tester, find.text('05'));
+    await tap(tester, find.text('אישור'));
+    expect(prefs.getStringList(SleepWindowPreference.key), ['1325', '420']);
   });
 
   group('blocked reminder status', () {

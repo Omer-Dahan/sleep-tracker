@@ -97,9 +97,12 @@ void main() {
       expect(alarm.time, DateTime(2026, 11, 20, 8, 45));
 
       await tap(find.widgetWithText(TextButton, '09:00'));
-      await tap(find.byIcon(Icons.keyboard_outlined));
-      await tester.enterText(find.byType(TextField).first, '08');
-      await tester.enterText(find.byType(TextField).last, '30');
+      await tap(find.text('08'));
+      final minutes = find.byType(ListWheelScrollView).last;
+      (tester.widget<ListWheelScrollView>(minutes).controller!
+              as FixedExtentScrollController)
+          .jumpToItem(6);
+      await tester.pumpAndSettle();
       await tap(find.widgetWithText(TextButton, 'אישור'));
       expect(
         find.text('השעון יכוון ל-08:30, לפי השעה שקבעת ב״לא אחרי״.'),
