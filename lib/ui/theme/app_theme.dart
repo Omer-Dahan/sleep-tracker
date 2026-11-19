@@ -14,45 +14,110 @@ class AppTheme {
       statusBarIconBrightness: isLight ? Brightness.dark : Brightness.light,
       statusBarBrightness: isLight ? Brightness.light : Brightness.dark,
       systemNavigationBarColor: Colors.transparent,
-      systemNavigationBarIconBrightness: isLight ? Brightness.dark : Brightness.light,
+      systemNavigationBarIconBrightness: isLight
+          ? Brightness.dark
+          : Brightness.light,
       systemNavigationBarDividerColor: Colors.transparent,
       systemNavigationBarContrastEnforced: false,
     );
   }
 
-  static ThemeData light() {
+  static ThemeData light({
+    Color accent = AppColorsLight.terracotta,
+    String headline = AppFonts.heading,
+  }) {
     final colorScheme = ColorScheme.light(
-      primary: AppColorsLight.terracotta,
+      primary: accent,
       secondary: AppColorsLight.pine,
       tertiary: AppColorsLight.amber,
       surface: AppColorsLight.paper,
       onSurface: AppColorsLight.ink,
     );
-    return _base(colorScheme, AppColorsLight.paper, AppColorsLight.ink, AppColorsLight.cardBorder, Brightness.light);
+    return _base(
+      colorScheme,
+      AppColorsLight.paper,
+      AppColorsLight.ink,
+      AppColorsLight.cardBorder,
+      Brightness.light,
+      headline,
+    );
   }
 
-  static ThemeData dark() {
+  static ThemeData dark({
+    Color accent = AppColorsDark.terracotta,
+    String headline = AppFonts.heading,
+  }) {
     final colorScheme = ColorScheme.dark(
-      primary: AppColorsDark.terracotta,
+      primary: accent,
       secondary: AppColorsDark.pine,
       tertiary: AppColorsDark.amber,
       surface: AppColorsDark.surface,
       onSurface: AppColorsDark.ink,
     );
-    return _base(colorScheme, AppColorsDark.background, AppColorsDark.ink, AppColorsDark.cardBorder, Brightness.dark);
+    return _base(
+      colorScheme,
+      AppColorsDark.background,
+      AppColorsDark.ink,
+      AppColorsDark.cardBorder,
+      Brightness.dark,
+      headline,
+    );
   }
 
-  static ThemeData _base(ColorScheme colorScheme, Color scaffoldBg, Color ink, Color cardBorder, Brightness brightness) {
+  static ThemeData _base(
+    ColorScheme colorScheme,
+    Color scaffoldBg,
+    Color ink,
+    Color cardBorder,
+    Brightness brightness,
+    String headline,
+  ) {
     final textTheme = TextTheme(
-      displayLarge: TextStyle(fontFamily: AppFonts.heading, fontWeight: FontWeight.w700, color: ink),
-      displayMedium: TextStyle(fontFamily: AppFonts.heading, fontWeight: FontWeight.w700, color: ink),
-      headlineLarge: TextStyle(fontFamily: AppFonts.heading, fontWeight: FontWeight.w700, color: ink),
-      headlineMedium: TextStyle(fontFamily: AppFonts.heading, fontWeight: FontWeight.w400, color: ink),
-      titleLarge: TextStyle(fontFamily: AppFonts.heading, fontWeight: FontWeight.w700, color: ink),
-      titleMedium: TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w500, color: ink),
-      bodyLarge: TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w400, color: ink),
-      bodyMedium: TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w400, color: ink),
-      labelLarge: TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w500, color: ink),
+      displayLarge: TextStyle(
+        fontFamily: headline,
+        fontWeight: FontWeight.w700,
+        color: ink,
+      ),
+      displayMedium: TextStyle(
+        fontFamily: headline,
+        fontWeight: FontWeight.w700,
+        color: ink,
+      ),
+      headlineLarge: TextStyle(
+        fontFamily: headline,
+        fontWeight: FontWeight.w700,
+        color: ink,
+      ),
+      headlineMedium: TextStyle(
+        fontFamily: headline,
+        fontWeight: FontWeight.w400,
+        color: ink,
+      ),
+      titleLarge: TextStyle(
+        fontFamily: headline,
+        fontWeight: FontWeight.w700,
+        color: ink,
+      ),
+      titleMedium: TextStyle(
+        fontFamily: AppFonts.body,
+        fontWeight: FontWeight.w500,
+        color: ink,
+      ),
+      bodyLarge: TextStyle(
+        fontFamily: AppFonts.body,
+        fontWeight: FontWeight.w400,
+        color: ink,
+      ),
+      bodyMedium: TextStyle(
+        fontFamily: AppFonts.body,
+        fontWeight: FontWeight.w400,
+        color: ink,
+      ),
+      labelLarge: TextStyle(
+        fontFamily: AppFonts.body,
+        fontWeight: FontWeight.w500,
+        color: ink,
+      ),
     );
 
     return ThemeData(
@@ -61,6 +126,13 @@ class AppTheme {
       scaffoldBackgroundColor: scaffoldBg,
       fontFamily: AppFonts.body,
       textTheme: textTheme,
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(
+          foregroundColor: brightness == Brightness.dark
+              ? AppColorsDark.terracotta
+              : AppColorsLight.terracotta,
+        ),
+      ),
       cardTheme: CardThemeData(
         color: colorScheme.surface,
         elevation: 0,
@@ -73,14 +145,24 @@ class AppTheme {
         backgroundColor: scaffoldBg,
         foregroundColor: ink,
         elevation: 0,
-        titleTextStyle: TextStyle(fontFamily: AppFonts.heading, fontWeight: FontWeight.w700, fontSize: 22, color: ink),
+        titleTextStyle: TextStyle(
+          fontFamily: headline,
+          fontWeight: FontWeight.w700,
+          fontSize: 22,
+          color: ink,
+        ),
         systemOverlayStyle: systemOverlayStyle(brightness),
       ),
       navigationBarTheme: NavigationBarThemeData(
         backgroundColor: colorScheme.surface,
         indicatorColor: colorScheme.primary.withValues(alpha: 0.15),
         labelTextStyle: WidgetStateProperty.all(
-          TextStyle(fontFamily: AppFonts.body, fontWeight: FontWeight.w500, fontSize: 12, color: ink),
+          TextStyle(
+            fontFamily: AppFonts.body,
+            fontWeight: FontWeight.w500,
+            fontSize: 12,
+            color: ink,
+          ),
         ),
       ),
     );

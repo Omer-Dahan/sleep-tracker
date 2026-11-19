@@ -539,7 +539,7 @@ class _HeaderRow extends StatelessWidget {
         children: [
           Text(
             AppStrings.appName,
-            style: TextStyle(fontFamily: AppFonts.heading, fontWeight: FontWeight.w700, fontSize: 20, color: ink),
+            style: Theme.of(context).textTheme.titleLarge?.copyWith(fontSize: 20, color: ink),
           ),
           if (kSeedDemo)
             const Padding(

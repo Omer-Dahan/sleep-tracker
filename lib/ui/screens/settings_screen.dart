@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/appearance_preferences.dart';
 import '../../core/error_log.dart';
 import '../../core/health_writer.dart';
 import '../../core/reminder_planner.dart';
@@ -59,12 +60,16 @@ class SettingsScreen extends StatefulWidget {
     required this.usageSource,
     required this.nightRepository,
     required this.sensorSource,
+    this.appearance,
+    this.onAppearanceChanged,
     this.permissionWatchdogTimeout = sensorPermissionWatchdogTimeout,
   });
 
   final UsageSource usageSource;
   final NightRepository nightRepository;
   final SensorSource sensorSource;
+  final AppearancePreferences? appearance;
+  final ValueChanged<Enum>? onAppearanceChanged;
 
   /// Override point for tests: shortens the permission-phase cap so a
   /// hung permission round trip doesn't need a real 60-second wait.
@@ -683,6 +688,62 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     }
   }
 
+  Widget _appearanceSection(AppearancePreferences appearance) {
+    return _SettingsSection(
+      title: 'מראה',
+      children: [
+        _appearanceRow('ערכת נושא', appearance.mode, const {
+          AppearanceMode.light: 'בהיר',
+          AppearanceMode.dark: 'כהה',
+          AppearanceMode.scheduled: 'לפי השעה',
+        }),
+        _appearanceRow('גודל טקסט', appearance.textSize, const {
+          AppearanceTextSize.small: 'קטן',
+          AppearanceTextSize.normal: 'רגיל',
+          AppearanceTextSize.large: 'גדול',
+        }),
+        _appearanceRow('צבע הדגשה', appearance.accent, const {
+          AppearanceAccent.terracotta: 'טרקוטה',
+          AppearanceAccent.pine: 'אורן',
+          AppearanceAccent.charcoal: 'פחם',
+        }),
+        _appearanceRow('גופן כותרות', appearance.headline, const {
+          AppearanceHeadline.frankRuhlLibre: 'Frank Ruhl Libre',
+          AppearanceHeadline.heebo: 'Heebo',
+        }),
+      ],
+    );
+  }
+
+  Widget _appearanceRow<T extends Enum>(
+    String label,
+    T value,
+    Map<T, String> choices,
+  ) {
+    final theme = Theme.of(context);
+    return _SettingsRow(
+      label: label,
+      trailing: Semantics(
+        label: label,
+        child: DropdownButtonHideUnderline(
+          child: DropdownButton<T>(
+            value: value,
+            elevation: 0,
+            dropdownColor: theme.colorScheme.surface,
+            style: theme.textTheme.bodyMedium,
+            items: [
+              for (final MapEntry(key: option, value: name) in choices.entries)
+                DropdownMenuItem(value: option, child: Text(name)),
+            ],
+            onChanged: (option) {
+              if (option != null) widget.onAppearanceChanged?.call(option);
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -691,6 +752,10 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
         child: ListView(
           padding: const EdgeInsets.all(AppSpacing.lg),
           children: [
+            if (widget.appearance case final appearance?) ...[
+              _appearanceSection(appearance),
+              const SizedBox(height: AppSpacing.xxl),
+            ],
             _SettingsSection(
               title: AppStrings.settingsPermissionSection,
               children: [

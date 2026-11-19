@@ -293,7 +293,7 @@ class _DurationBarChartState extends State<_DurationBarChart> with SingleTickerP
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final barColor = Theme.of(context).brightness == Brightness.dark ? AppColorsDark.terracotta : AppColorsLight.terracotta;
+    final barColor = Theme.of(context).colorScheme.primary;
     final gridColor = Theme.of(context).brightness == Brightness.dark ? AppColorsDark.cardBorder : AppColorsLight.cardBorder;
 
     final days = widget.range == _Range.week ? 7 : 30;

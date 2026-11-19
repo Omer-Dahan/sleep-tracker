@@ -676,6 +676,7 @@ class _Timeline extends StatelessWidget {
                 height: _trackHeight,
                 child: CustomPaint(
                   painter: _TimelinePainter(
+                    accent: Theme.of(context).colorScheme.primary,
                     screenOnFractions: screenOnBlocks
                         .map(
                           (b) => (fractionOf(b.startUtc), fractionOf(b.endUtc)),
@@ -809,9 +810,7 @@ class _HandleState extends State<_Handle> with SingleTickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
-    final color = Theme.of(context).brightness == Brightness.dark
-        ? AppColorsDark.terracotta
-        : AppColorsLight.terracotta;
+    final color = Theme.of(context).colorScheme.primary;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
       dragStartBehavior: DragStartBehavior.down,
@@ -917,9 +916,7 @@ class _Legend extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final pine = isDark ? AppColorsDark.pine : AppColorsLight.pine;
-    final terracotta = isDark
-        ? AppColorsDark.terracotta
-        : AppColorsLight.terracotta;
+    final terracotta = Theme.of(context).colorScheme.primary;
     return Wrap(
       alignment: WrapAlignment.center,
       spacing: AppSpacing.lg,
@@ -965,12 +962,14 @@ class _LegendItem extends StatelessWidget {
 
 class _TimelinePainter extends CustomPainter {
   _TimelinePainter({
+    required this.accent,
     required this.screenOnFractions,
     required this.awakeningFractions,
     required this.selectionStartFraction,
     required this.selectionEndFraction,
   });
 
+  final Color accent;
   final List<(double, double)> screenOnFractions;
   final List<double> awakeningFractions;
   final double selectionStartFraction;
@@ -1005,7 +1004,7 @@ class _TimelinePainter extends CustomPainter {
     // Only the parts of each screen-on block that fall outside the sleep
     // selection are painted as terracotta bands; the part that overlaps the
     // selection is represented by a thin awakening mark instead.
-    final screenOnPaint = Paint()..color = AppColorsLight.terracotta;
+    final screenOnPaint = Paint()..color = accent;
     for (final (startFraction, endFraction) in screenOnFractions) {
       final preEnd = math.min(endFraction, selectionStartFraction);
       if (startFraction < preEnd) {
@@ -1017,7 +1016,7 @@ class _TimelinePainter extends CustomPainter {
       }
     }
 
-    final awakeningPaint = Paint()..color = AppColorsLight.terracotta;
+    final awakeningPaint = Paint()..color = accent;
     for (final fraction in awakeningFractions) {
       final tickRect = Rect.fromLTWH(
         fraction * size.width - 1.5,
@@ -1053,6 +1052,7 @@ class _TimelinePainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _TimelinePainter oldDelegate) {
+    if (oldDelegate.accent != accent) return true;
     return oldDelegate.screenOnFractions != screenOnFractions ||
         oldDelegate.awakeningFractions != awakeningFractions ||
         oldDelegate.selectionStartFraction != selectionStartFraction ||

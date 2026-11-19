@@ -3,6 +3,9 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'core/appearance_preferences.dart';
 
 import 'core/scan_clock.dart';
 import 'core/sensor_source.dart';
@@ -17,6 +20,7 @@ import 'ui/screens/today_screen.dart';
 import 'ui/strings.dart';
 import 'ui/theme/app_theme.dart';
 import 'ui/theme/motion.dart';
+import 'ui/theme/tokens.dart';
 
 /// Push route for [NightScreen]: a fade with a short upward slide, used
 /// instead of the platform default so the push reads as softer than a
@@ -50,12 +54,13 @@ Route<void> nightScreenRoute(
   );
 }
 
-class SheketApp extends StatelessWidget {
+class SheketApp extends StatefulWidget {
   SheketApp({
     super.key,
     UsageSource? usageSource,
     NightRepository? nightRepository,
     SensorSource? sensorSource,
+    this.now = DateTime.now,
   }) : usageSource = usageSource ?? PlatformUsageSource(),
        nightRepository = nightRepository ?? (kSeedDemo ? InMemoryNightRepository() : SqfliteNightRepository()),
        sensorSource = sensorSource ?? PlatformSensorSource();
@@ -63,14 +68,85 @@ class SheketApp extends StatelessWidget {
   final UsageSource usageSource;
   final NightRepository nightRepository;
   final SensorSource sensorSource;
+  final DateTime Function() now;
+
+  @override
+  State<SheketApp> createState() => _SheketAppState();
+}
+
+class _SheketAppState extends State<SheketApp> with WidgetsBindingObserver {
+  AppearancePreferences? _appearance;
+  Timer? _themeTimer;
+  ThemeMode _themeMode = ThemeMode.light;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _loadAppearance();
+  }
+
+  Future<void> _loadAppearance() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    _appearance = AppearancePreferences(prefs);
+    _updateTheme();
+  }
+
+  Future<void> _saveAppearance(Enum value) async {
+    final saved = _appearance!.save(value);
+    _updateTheme();
+    await saved;
+  }
+
+  void _updateTheme() {
+    _themeTimer?.cancel();
+    _themeTimer = null;
+    final mode = _appearance?.mode ?? AppearanceMode.light;
+    if (mode == AppearanceMode.scheduled) {
+      final now = widget.now();
+      final morning = DateTime(now.year, now.month, now.day, 7);
+      final evening = DateTime(now.year, now.month, now.day, 21);
+      final isLight = !now.isBefore(morning) && now.isBefore(evening);
+      final next = now.isBefore(morning)
+          ? morning
+          : isLight
+          ? evening
+          : DateTime(now.year, now.month, now.day + 1, 7);
+      _themeTimer = Timer(next.difference(now), _updateTheme);
+      setState(() => _themeMode = isLight ? ThemeMode.light : ThemeMode.dark);
+    } else {
+      setState(() => _themeMode = mode == AppearanceMode.dark
+          ? ThemeMode.dark
+          : ThemeMode.light);
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _updateTheme();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _themeTimer?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
+    final accent = _appearance?.accent.color ?? AppColorsLight.terracotta;
+    final headline = _appearance?.headline == AppearanceHeadline.heebo
+        ? AppFonts.body
+        : AppFonts.heading;
+    final scale = _appearance?.textSize.factor ?? 1.0;
     return MaterialApp(
       title: AppStrings.appName,
       debugShowCheckedModeBanner: false,
-      theme: AppTheme.light(),
-      darkTheme: AppTheme.dark(),
+      theme: AppTheme.light(accent: accent, headline: headline),
+      darkTheme: AppTheme.dark(accent: accent, headline: headline),
+      themeMode: _themeMode,
       locale: const Locale('he'),
       supportedLocales: const [Locale('he')],
       localizationsDelegates: const [
@@ -83,18 +159,25 @@ class SheketApp extends StatelessWidget {
           value: AppTheme.systemOverlayStyle(Theme.of(context).brightness),
           child: Directionality(
             textDirection: TextDirection.rtl,
-            child: child ?? const SizedBox.shrink(),
+            child: MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                textScaler: TextScaler.linear(scale),
+              ),
+              child: child ?? const SizedBox.shrink(),
+            ),
           ),
         );
       },
       home: UsagePermissionGate(
-        usageSource: usageSource,
+        usageSource: widget.usageSource,
         child: ReminderPermissionGate(
-          nightRepository: nightRepository,
+          nightRepository: widget.nightRepository,
           child: _NavShell(
-            usageSource: usageSource,
-            nightRepository: nightRepository,
-            sensorSource: sensorSource,
+            usageSource: widget.usageSource,
+            nightRepository: widget.nightRepository,
+            sensorSource: widget.sensorSource,
+            appearance: _appearance,
+            onAppearanceChanged: _saveAppearance,
           ),
         ),
       ),
@@ -107,11 +190,15 @@ class _NavShell extends StatefulWidget {
     required this.usageSource,
     required this.nightRepository,
     required this.sensorSource,
+    required this.appearance,
+    required this.onAppearanceChanged,
   });
 
   final UsageSource usageSource;
   final NightRepository nightRepository;
   final SensorSource sensorSource;
+  final AppearancePreferences? appearance;
+  final ValueChanged<Enum> onAppearanceChanged;
 
   @override
   State<_NavShell> createState() => _NavShellState();
@@ -206,6 +293,8 @@ class _NavShellState extends State<_NavShell> with SingleTickerProviderStateMixi
         usageSource: widget.usageSource,
         nightRepository: widget.nightRepository,
         sensorSource: widget.sensorSource,
+        appearance: widget.appearance,
+        onAppearanceChanged: widget.onAppearanceChanged,
       ),
     ];
     return Scaffold(
