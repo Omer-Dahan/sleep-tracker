@@ -12,6 +12,7 @@ import '../../core/error_log.dart';
 import '../../core/health_writer.dart';
 import '../../core/reminder_planner.dart';
 import '../../core/sensor_source.dart';
+import '../../core/sleep_window_preference.dart';
 import '../../core/usage_source.dart';
 import '../../data/night_repository.dart';
 import '../strings.dart';
@@ -79,6 +80,11 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   _HealthWriteStatus _healthWriteStatus = _HealthWriteStatus.none;
   bool _healthWriteBusy = false;
   ReminderPlanner? _planner;
+  SharedPreferences? _prefs;
+  SleepWindowPreference? _sleepWindow;
+  TimeOfDay? _sleepStart;
+  TimeOfDay? _sleepEnd;
+  String? _sleepWindowError;
   bool _eveningEnabled = true;
   bool _morningEnabled = true;
   ReminderStatus? _eveningStatus;
@@ -395,6 +401,112 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
         _HealthWriteStatus.unexpectedError => AppStrings.settingsHealthWriteUnexpectedError,
       };
 
+  static TimeOfDay _timeOfDay(int minute) =>
+      TimeOfDay(hour: minute ~/ 60, minute: minute % 60);
+
+  static String _formatSleepTime(TimeOfDay time) =>
+      '${time.hour.toString().padLeft(2, '0')}:'
+      '${time.minute.toString().padLeft(2, '0')}';
+
+  Future<void> _pickSleepTime({required bool start}) async {
+    final selected = await showTimePicker(
+      context: context,
+      helpText: start
+          ? AppStrings.settingsSleepWindowStart
+          : AppStrings.settingsSleepWindowEnd,
+      initialTime: start
+          ? _sleepStart ?? const TimeOfDay(hour: 23, minute: 0)
+          : _sleepEnd ?? const TimeOfDay(hour: 7, minute: 0),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
+        child: child!,
+      ),
+    );
+    if (!mounted || selected == null) return;
+
+    final nextStart = start ? selected : _sleepStart;
+    final nextEnd = start ? _sleepEnd : selected;
+    if (nextStart == null || nextEnd == null) {
+      setState(() {
+        _sleepStart = nextStart;
+        _sleepEnd = nextEnd;
+        _sleepWindowError = null;
+      });
+      return;
+    }
+
+    final window = SleepWindowPreference(
+      startMinute: nextStart.hour * 60 + nextStart.minute,
+      endMinute: nextEnd.hour * 60 + nextEnd.minute,
+    );
+    if (!window.isValid) {
+      setState(() => _sleepWindowError = AppStrings.settingsSleepWindowInvalid);
+      return;
+    }
+    await _saveSleepWindow(window);
+  }
+
+  Future<void> _saveSleepWindow(SleepWindowPreference? window) async {
+    final prefs = _prefs;
+    if (prefs == null) return;
+    await _updateReminders((planner) async {
+      final saved = window == null
+          ? await prefs.remove(SleepWindowPreference.key)
+          : await window.save(prefs);
+      if (mounted) {
+        setState(() {
+          if (saved) _showSleepWindow(window);
+          _sleepWindowError = saved
+              ? null
+              : AppStrings.settingsSleepWindowSaveFailed;
+        });
+      }
+      if (saved) await planner.restoreEvening();
+    });
+  }
+
+  void _showSleepWindow(SleepWindowPreference? window) {
+    _sleepWindow = window;
+    _sleepStart = window == null ? null : _timeOfDay(window.startMinute);
+    _sleepEnd = window == null ? null : _timeOfDay(window.endMinute);
+  }
+
+  Widget _sleepWindowSection() {
+    final canEdit = _planner != null && !_updatingReminders;
+    Widget timeRow(String label, TimeOfDay? time, {required bool start}) =>
+        _SettingsRow(
+          label: label,
+          trailing: TextButton(
+            onPressed: canEdit ? () => _pickSleepTime(start: start) : null,
+            child: Text(
+              time == null
+                  ? AppStrings.settingsSleepWindowChoose
+                  : _formatSleepTime(time),
+            ),
+          ),
+        );
+
+    final window = _sleepWindow;
+    return _SettingsSection(
+      title: AppStrings.settingsSleepWindowSection,
+      children: [
+        timeRow(AppStrings.settingsSleepWindowStart, _sleepStart, start: true),
+        timeRow(AppStrings.settingsSleepWindowEnd, _sleepEnd, start: false),
+        _SettingsRow(
+          label: window == null
+              ? AppStrings.settingsSleepWindowAutomatic
+              : AppStrings.settingsSleepWindowEffect(
+                  _formatSleepTime(_timeOfDay(window.startMinute)),
+                  _formatSleepTime(_timeOfDay(window.endMinute)),
+                ),
+          subtitle: _sleepWindowError,
+          actionLabel: window == null ? null : AppStrings.settingsSleepWindowReset,
+          onAction: canEdit ? () => _saveSleepWindow(null) : null,
+        ),
+      ],
+    );
+  }
+
   Future<void> _initReminderPlanner() async {
     final prefs = await SharedPreferences.getInstance();
     final notifications = FlutterLocalNotificationsPlugin();
@@ -412,6 +524,8 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     );
     if (!mounted) return;
     _planner = planner;
+    _prefs = prefs;
+    _showSleepWindow(SleepWindowPreference.read(prefs));
     await _updateReminders((planner) => planner.restoreEvening());
   }
 
@@ -613,6 +727,8 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                 ),
               ],
             ),
+            const SizedBox(height: AppSpacing.xxl),
+            _sleepWindowSection(),
             const SizedBox(height: AppSpacing.xxl),
             _SettingsSection(
               title: AppStrings.settingsRemindersSection,

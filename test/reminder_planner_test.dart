@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:sheket/core/models.dart';
 import 'package:sheket/core/reminder_planner.dart';
+import 'package:sheket/core/sleep_window_preference.dart';
 import 'package:sheket/data/night_repository.dart';
 
 const _channel = MethodChannel('dexterous.com/flutter/local_notifications');
@@ -135,6 +136,23 @@ void main() {
   });
 
   group('scheduleEvening', () {
+    test('uses the saved start and wraps the reminder before midnight', () async {
+      final calls = _mockNotificationChannel();
+      final prefs = await SharedPreferences.getInstance();
+      const window = SleepWindowPreference(startMinute: 15, endMinute: 7 * 60);
+      expect(await window.save(prefs), isTrue);
+      final planner = await makePlanner(InMemoryNightRepository());
+
+      expect(await planner.eveningReminderTime, const Duration(hours: 23, minutes: 45));
+      await planner.scheduleEvening();
+
+      final schedule = calls.singleWhere((call) => call.method == 'zonedSchedule');
+      final local = DateTime.parse(
+        (schedule.arguments as Map)['scheduledDateTimeISO8601'] as String,
+      ).toLocal();
+      expect((local.hour, local.minute), (23, 45));
+    });
+
     test('schedules at the learned bedtime minus the lead time', () async {
       final calls = _mockNotificationChannel();
       final today = DateTime.now();

@@ -8,6 +8,7 @@ import '../core/learned_bedtime.dart';
 import '../core/models.dart';
 import '../core/sensor_source.dart';
 import '../core/sleep_algorithm.dart';
+import '../core/sleep_window_preference.dart';
 import '../core/usage_source.dart';
 
 const _sensorCorroborationEnabledKey = 'sensor_corroboration_enabled';
@@ -279,6 +280,7 @@ abstract class NightRepository {
     DateTime? now,
   }) async {
     final prefs = await SharedPreferences.getInstance();
+    final preferredWindow = SleepWindowPreference.read(prefs);
     final startOffset = Duration(
       minutes: prefs.getInt("offset_start_minutes") ?? 0,
     );
@@ -294,11 +296,15 @@ abstract class NightRepository {
       final events = await source.queryEvents(dayStart, dayEnd);
       if (events.isEmpty) continue;
 
-      final history = await nightsSince(
-        dayStart.subtract(const Duration(days: bedtimeLookbackDays)),
-      );
+      final history = preferredWindow == null
+          ? await nightsSince(
+              dayStart.subtract(const Duration(days: bedtimeLookbackDays)),
+            )
+          : const <Night>[];
+
       final window = findSleepWindow(
         events,
+        preferredWindow: preferredWindow,
         learnedBedtime: averageBedtime(
           history
               .where((night) => night.startUtc.isBefore(dayStart))
@@ -310,8 +316,23 @@ abstract class NightRepository {
       final predictedStart = window.start.add(startOffset);
       final predictedEnd = window.end.add(endOffset);
       final validPrediction = predictedStart.isBefore(predictedEnd);
-      final start = validPrediction ? predictedStart : window.start;
-      final end = validPrediction ? predictedEnd : window.end;
+      var prediction = validPrediction
+          ? SleepWindow(
+              start: predictedStart,
+              end: predictedEnd,
+              segments: window.segments,
+            )
+          : window;
+      if (preferredWindow != null) {
+        prediction =
+            trimSleepWindow(
+              prediction,
+              preferredWindow.boundsFor(window.start),
+            ) ??
+            window;
+      }
+      final start = prediction.start;
+      final end = prediction.end;
       final awakenings = countAwakenings(
         events,
         SleepWindow(start: start, end: end),
@@ -321,7 +342,7 @@ abstract class NightRepository {
         start: start,
         end: end,
         awakenings: awakenings,
-        segments: window.segments
+        segments: prediction.segments
             .map(
               (segment) =>
                   NightSegment(startUtc: segment.start, endUtc: segment.end),

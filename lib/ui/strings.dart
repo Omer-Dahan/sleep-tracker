@@ -144,6 +144,18 @@ class AppStrings {
   static const settingsSensorUnavailable =
       'שירותי גוגל לחיישנים לא זמינים במכשיר הזה, ולכן אי אפשר לאמת את השינה מול התנועה.';
   static String settingsSensorRequestFailed(String reason) => 'האימות נכשל: $reason.';
+  static const settingsSleepWindowSection = 'טווח השינה שלי';
+  static const settingsSleepWindowStart = 'תחילת הטווח';
+  static const settingsSleepWindowEnd = 'סוף הטווח';
+  static const settingsSleepWindowChoose = 'בחר שעה';
+  static const settingsSleepWindowAutomatic = 'הטווח נלמד אוטומטית מהלילות שלך';
+  static const settingsSleepWindowInvalid = 'בחר שעת סיום אחרי שעת ההתחלה באותו לילה.';
+  static const settingsSleepWindowSaveFailed = 'שמירת טווח השינה נכשלה.';
+  static const settingsSleepWindowReset = 'חזור לטווח האוטומטי';
+
+  static String settingsSleepWindowEffect(String start, String end) =>
+      'הלילה יוזהה בין $start ל-$end';
+
   static const settingsRemindersSection = 'תזכורות';
   static const settingsEveningReminder = 'תזכורת לפני השינה';
   static const settingsMorningReminder = 'סיכום בוקר';

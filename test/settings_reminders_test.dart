@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:sheket/core/sensor_source.dart';
+import 'package:sheket/core/sleep_window_preference.dart';
 import 'package:sheket/core/usage_source.dart';
 import 'package:sheket/data/night_repository.dart';
 import 'package:sheket/ui/screens/settings_screen.dart';
@@ -45,6 +47,9 @@ void main() {
     });
     await tester.pumpWidget(
       MaterialApp(
+        locale: const Locale('he'),
+        supportedLocales: const [Locale('he')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         home: Directionality(
           textDirection: TextDirection.rtl,
           child: SettingsScreen(
@@ -65,6 +70,41 @@ void main() {
     await tester.tap(finder);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('saves the selected sleep window and refuses an inverted edit', (
+    tester,
+  ) async {
+    await pumpSettings(tester);
+    expect(find.text('הטווח נלמד אוטומטית מהלילות שלך'), findsOneWidget);
+
+    await tap(tester, find.widgetWithText(TextButton, 'בחר שעה').first);
+    await tap(tester, find.widgetWithText(TextButton, 'אישור'));
+    final prefs = await SharedPreferences.getInstance();
+    expect(SleepWindowPreference.read(prefs), isNull);
+
+    await tap(tester, find.widgetWithText(TextButton, 'בחר שעה'));
+    await tap(tester, find.widgetWithText(TextButton, 'אישור'));
+    expect(find.text('הלילה יוזהה בין 23:00 ל-07:00'), findsOneWidget);
+    expect(prefs.getStringList(SleepWindowPreference.key), ['1380', '420']);
+
+    await tap(tester, find.widgetWithText(TextButton, '07:00'));
+    await tap(tester, find.byIcon(Icons.keyboard_outlined));
+    await tester.enterText(find.byType(TextField).first, '22');
+    await tap(tester, find.widgetWithText(TextButton, 'אישור'));
+
+    expect(
+      find.text('בחר שעת סיום אחרי שעת ההתחלה באותו לילה.'),
+      findsOneWidget,
+    );
+    expect(prefs.getStringList(SleepWindowPreference.key), ['1380', '420']);
+    expect(find.text('הלילה יוזהה בין 23:00 ל-07:00'), findsOneWidget);
+
+    await tap(tester, find.widgetWithText(TextButton, 'חזור לטווח האוטומטי'));
+    expect(SleepWindowPreference.read(prefs), isNull);
+    tester.state<ScrollableState>(find.byType(Scrollable)).position.jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(find.text('הטווח נלמד אוטומטית מהלילות שלך'), findsOneWidget);
+  });
 
   group('blocked reminder status', () {
     for (final notificationBlocked in [true, false]) {

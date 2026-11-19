@@ -10,6 +10,7 @@ import 'error_log.dart';
 import 'learned_bedtime.dart';
 import 'models.dart';
 import 'sleep_algorithm.dart';
+import 'sleep_window_preference.dart';
 
 /// Hebrew copy for the evening and morning sleep reminders.
 class ReminderCopy {
@@ -264,6 +265,14 @@ class ReminderPlanner {
     return averageBedtime(nights.map((night) => night.startUtc));
   }
 
+  Future<Duration> get eveningReminderTime async {
+    final window = SleepWindowPreference.read(_prefs);
+    final bedtime = window == null
+        ? await learnedBedtime()
+        : Duration(minutes: window.startMinute);
+    return _normalizeTimeOfDay(bedtime - eveningLeadTime);
+  }
+
   /// Schedules (or reschedules) the evening reminder for its next
   /// occurrence. A no-op when the user has disabled it.
   Future<void> scheduleEvening() async {
@@ -272,8 +281,7 @@ class ReminderPlanner {
     if (!eveningEnabled || await _blockedBy(_eveningChannel) != null) return;
 
     await _ensureLocalTimeZone();
-    final bedtime = await learnedBedtime();
-    final reminderTimeOfDay = _normalizeTimeOfDay(bedtime - eveningLeadTime);
+    final reminderTimeOfDay = await eveningReminderTime;
 
     await _schedule(
       eveningNotificationId,
@@ -380,12 +388,14 @@ class ReminderPlanner {
   /// can be found in [events].
   Future<void> handleScreenEvents(List<ScreenEvent> events) async {
     if (events.isEmpty) return;
+    final preferredWindow = SleepWindowPreference.read(_prefs);
     final window = findSleepWindow(
       events,
-      learnedBedtime: await _learnedBedtime(),
+      learnedBedtime: preferredWindow == null ? await _learnedBedtime() : null,
+      preferredWindow: preferredWindow,
     );
     if (window == null) return;
-    await onFirstUnlock(window.end);
+    await onFirstUnlock(window.observedEnd ?? window.end);
   }
 
   /// Re-plans tonight's evening reminder against the latest learned

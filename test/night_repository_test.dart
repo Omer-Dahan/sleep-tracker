@@ -5,9 +5,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'package:sheket/core/error_log.dart';
 import 'package:sheket/core/models.dart';
 import 'package:sheket/core/sensor_source.dart';
 import 'package:sheket/core/sleep_algorithm.dart';
+import 'package:sheket/core/sleep_window_preference.dart';
 import 'package:sheket/core/usage_source.dart';
 import 'package:sheket/data/night_repository.dart';
 
@@ -58,6 +60,57 @@ void main() {
       await File(dbPath).delete();
     }
   });
+
+  for (final usePreference in [false, true]) {
+    test('sync applies the saved sleep bounds when set ($usePreference)', () async {
+      final prefs = await SharedPreferences.getInstance();
+      if (usePreference) {
+        const preference = SleepWindowPreference(
+          startMinute: 23 * 60,
+          endMinute: 7 * 60,
+        );
+        expect(await preference.save(prefs), isTrue);
+        await prefs.setInt('offset_start_minutes', -20);
+        await prefs.setInt('offset_end_minutes', 20);
+      }
+      final originalStart = DateTime(2026, 1, 1, 20, 30);
+      final originalEnd = DateTime(2026, 1, 2, 8);
+      final start = DateTime(2026, 1, 1, usePreference ? 23 : 21);
+      final end = usePreference ? DateTime(2026, 1, 2, 7) : originalEnd;
+      final repository = InMemoryNightRepository();
+      await repository.syncFromUsageSource(
+        _FixedUsageSource([
+          ScreenEvent(
+            type: ScreenEventType.screenNonInteractive,
+            timestamp: originalStart,
+          ),
+          ScreenEvent(
+            type: ScreenEventType.screenInteractive,
+            timestamp: originalEnd,
+          ),
+        ]),
+        lookbackDays: 1,
+        now: DateTime(2026, 1, 2),
+      );
+
+      final night = (await repository.latestNight())!;
+      expect(night.startUtc, start.toUtc());
+      expect(night.endUtc, end.toUtc());
+      final segment = (await repository.segmentsForNight(night.id!)).single;
+      expect(segment.startUtc.toUtc(), start.toUtc());
+      expect(segment.endUtc.toUtc(), end.toUtc());
+      if (usePreference) {
+        expect(ErrorLog.instance.lines, contains(endsWith(
+          'sleep.start.trim original_start=${originalStart.toIso8601String()} '
+          'trimmed_start=${start.toIso8601String()}',
+        )));
+        expect(ErrorLog.instance.lines, contains(endsWith(
+          'sleep.end.trim original_end=${originalEnd.toIso8601String()} '
+          'trimmed_end=${end.toIso8601String()}',
+        )));
+      }
+    });
+  }
 
   test(
     'scan edges stay at local noon across DST and UTC clock inputs',
