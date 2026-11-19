@@ -105,7 +105,14 @@ class _NightScreenState extends State<NightScreen> {
   String? _savedMessage;
   _SaveFailure? _saveFailure;
 
-  static const _minSelection = Duration(minutes: 30);
+  static const _defaultMinSelection = Duration(minutes: 30);
+
+  Duration get _minSelection {
+    final recorded = widget.night.endUtc.difference(widget.night.startUtc);
+    return recorded > Duration.zero && recorded < _defaultMinSelection
+        ? recorded
+        : _defaultMinSelection;
+  }
   static const _rangePadding = Duration(hours: 3);
 
   @override
@@ -133,7 +140,7 @@ class _NightScreenState extends State<NightScreen> {
     }
   }
 
-  bool get _isEmptySelection => _end.difference(_start) < _minSelection;
+  bool get _isEmptySelection => !_start.isBefore(_end);
 
   double _fractionOf(DateTime time) =>
       fractionOfTime(time, _rangeStart, _rangeEnd);
@@ -622,30 +629,31 @@ class _Timeline extends StatelessWidget {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final width = constraints.maxWidth;
+        const minimumWidth = 2 * _handleWidth;
+        final width = math.max(constraints.maxWidth, minimumWidth);
         final startX = fractionOf(start) * width;
         final endX = fractionOf(end) * width;
-        final handleWidth = math.min(_handleWidth, width / 2);
-        // Keep the targets apart where possible. Near a boundary they
-        // overlap, so paint the handle farther from that boundary last.
-        final split = (startX + endX) / 2;
-        final startLeft = (startX - handleWidth / 2).clamp(
-          0.0,
-          math.max(0.0, split - handleWidth),
+        final split = ((startX + endX) / 2).clamp(
+          _handleWidth,
+          width - _handleWidth,
         );
-        final endLeft = (endX - handleWidth / 2).clamp(
-          math.min(split, width - handleWidth),
-          width - handleWidth,
+        final startLeft = (startX - _handleWidth / 2).clamp(
+          0.0,
+          split - _handleWidth,
+        );
+        final endLeft = (endX - _handleWidth / 2).clamp(
+          startLeft + _handleWidth,
+          width - _handleWidth,
         );
 
         final startHandle = Positioned(
           key: const ValueKey('start-handle'),
           top: _labelHeight,
           left: startLeft.toDouble(),
-          width: handleWidth,
+          width: _handleWidth,
           height: _trackHeight + AppSpacing.xl,
           child: _Handle(
-            lineOffset: startX - startLeft - handleWidth / 2,
+            lineOffset: startX - startLeft - _handleWidth / 2,
             onDragStart: onDragStartBegin,
             onDrag: (dx) => onDragStart(dx / width),
             onDragEnd: onDragStartEnd,
@@ -655,17 +663,18 @@ class _Timeline extends StatelessWidget {
           key: const ValueKey('end-handle'),
           top: _labelHeight,
           left: endLeft.toDouble(),
-          width: handleWidth,
+          width: _handleWidth,
           height: _trackHeight + AppSpacing.xl,
           child: _Handle(
-            lineOffset: endX - endLeft - handleWidth / 2,
+            lineOffset: endX - endLeft - _handleWidth / 2,
             onDragStart: onDragEndBegin,
             onDrag: (dx) => onDragEnd(dx / width),
             onDragEnd: onDragEndEnd,
           ),
         );
 
-        return SizedBox(
+        final track = SizedBox(
+          width: width,
           height: _trackHeight + AppSpacing.xl + _labelHeight,
           child: Stack(
             children: [
@@ -717,15 +726,15 @@ class _Timeline extends StatelessWidget {
                   width: 56,
                   child: _HandleLabel(text: _formatTime(end)),
                 ),
-              if (split > width - handleWidth) ...[
-                endHandle,
-                startHandle,
-              ] else ...[
-                startHandle,
-                endHandle,
-              ],
+              startHandle,
+              endHandle,
             ],
           ),
+        );
+        if (width == constraints.maxWidth) return track;
+        return SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: track,
         );
       },
     );

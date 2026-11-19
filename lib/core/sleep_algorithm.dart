@@ -145,14 +145,20 @@ SleepWindow? findSleepWindow(
       floorMinutes ~/ 60,
       floorMinutes % 60,
     );
-    final window = candidate.start.isBefore(floor)
-        ? _trimStart(candidate, floor, events)
-        : candidate;
-    final startHour = window.start.toLocal().hour;
-    if ((startHour >= 4 && startHour < 12) ||
-        window.duration < _minSleepDuration) {
-      continue;
+    var window = candidate;
+    if (candidate.start.isBefore(floor)) {
+      window = _trimStart(candidate, floor, events);
+      if (!floor.isBefore(candidate.end) || window.duration < _minSleepDuration) {
+        ErrorLog.instance.trace(
+          'sleep.start.floor_skipped',
+          'start=${local.toIso8601String()} floor=${floor.toIso8601String()} '
+              'reason=${!floor.isBefore(candidate.end) ? 'floor_at_or_after_end' : 'trim_below_minimum'}',
+        );
+        window = candidate;
+      }
     }
+    final startHour = window.start.toLocal().hour;
+    if (startHour >= 4 && startHour < 12) continue;
 
     best = window;
     original = candidate;
@@ -173,6 +179,7 @@ SleepWindow _trimStart(
   DateTime floor,
   List<ScreenEvent> events,
 ) {
+  if (!floor.isBefore(window.end)) return window;
   DateTime? firstOff;
   for (final event in events) {
     final at = event.timestamp;

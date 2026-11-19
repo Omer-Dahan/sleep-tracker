@@ -65,6 +65,27 @@ void main() {
     expect(saved.corrected, isTrue);
   });
 
+  testWidgets('a 20 minute night has two separate 44px drag targets', (
+    tester,
+  ) async {
+    final repository = InMemoryNightRepository();
+    final start = DateTime(2026, 1, 1, 23).toUtc();
+    final end = start.add(const Duration(minutes: 20));
+    final night = await repository.upsertNight(
+      start: start,
+      end: end,
+      awakenings: 0,
+    );
+    await _pumpPhone(tester, repository, night);
+
+    expect(_handles, findsNWidgets(2));
+    final startRect = tester.getRect(_handles.first);
+    final endRect = tester.getRect(_handles.last);
+    expect(startRect.width, 44);
+    expect(endRect.width, 44);
+    expect(startRect.right, lessThanOrEqualTo(endRect.left));
+  });
+
   testWidgets('failed drag save shows the Hebrew reason', (tester) async {
     final repository = InMemoryNightRepository();
     final start = DateTime(2026, 1, 1, 23).toUtc();

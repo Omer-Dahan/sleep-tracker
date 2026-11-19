@@ -25,6 +25,26 @@ void main() {
       expect(window.segments.single.start, window.start);
     });
 
+    test('keeps the original night when the floor leaves under three hours', () {
+      final end = DateTime(2026, 1, 1, 23, 15);
+      final window = findSleepWindow([_off(earlyOff), _on(end)])!;
+
+      expect(window.start, earlyOff);
+      expect(window.end, end);
+      expect(window.segments.single.start, earlyOff);
+      expect(
+        ErrorLog.instance.lines.last,
+        endsWith('reason=trim_below_minimum'),
+      );
+
+      final laterFloor = findSleepWindow(
+        [_off(earlyOff), _on(end)],
+        learnedBedtime: const Duration(hours: 25),
+      )!;
+      expect(laterFloor.start, earlyOff);
+      expect(ErrorLog.instance.lines.last, endsWith('reason=floor_at_or_after_end'));
+    });
+
     test('trims a 20:00 gap to 22:30 with three prior nights', () {
       final window = findSleepWindow(
         [_off(earlyOff), _on(wake)],

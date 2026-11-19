@@ -4,6 +4,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:sheket/core/error_log.dart';
 import 'package:sheket/core/models.dart';
 import 'package:sheket/core/reminder_planner.dart';
 import 'package:sheket/core/sleep_window_preference.dart';
@@ -169,6 +170,27 @@ void main() {
   });
 
   group('scheduleEvening', () {
+    test('uses the device offset when the platform timezone fails', () async {
+      const channel = MethodChannel('flutter_timezone');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (_) async {
+        throw PlatformException(code: 'timezone_unavailable');
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final calls = _mockNotificationChannel();
+      final planner = await makePlanner(InMemoryNightRepository());
+
+      await planner.scheduleEvening();
+
+      final args = calls.singleWhere((call) => call.method == 'zonedSchedule').arguments as Map;
+      expect(args['timeZoneName'], matches(r'^[+-]\d{2}:\d{2}$'));
+      expect(args['scheduledDateTime'], endsWith('T22:15:00'));
+      expect(
+        ErrorLog.instance.lines.lastWhere((line) => line.contains('timezone_fallback')),
+        endsWith('device_offset=${args['timeZoneName']}'),
+      );
+    });
+
     test('uses the saved start and wraps the reminder before midnight', () async {
       final calls = _mockNotificationChannel();
       final prefs = await SharedPreferences.getInstance();
@@ -267,16 +289,37 @@ void main() {
         final body = (scheduleCall.arguments as Map)['body'] as String;
         expect(body, contains('7 שעות'));
         expect(body, contains('מספר יקיצות: 2'));
-        await planner.setMorningEnabled(false);
-        expect(
-          calls.last.arguments['id'],
-          ReminderPlanner.morningNotificationId,
-        );
-        expect(calls.last.method, 'cancel');
-        await planner.setMorningEnabled(true);
-        expect(calls.where((call) => call.method == 'zonedSchedule'), hasLength(2));
       },
     );
+
+    test('keeps the morning date through a toggle and schedules the next day', () async {
+      final calls = _mockNotificationChannel();
+      final now = DateTime.now();
+      final firstMorning = DateTime(now.year, now.month, now.day + 1, 8);
+      final nextMorning = DateTime(now.year, now.month, now.day + 2, 8);
+      final repository = await _repositoryWithNights([
+        DateTime(now.year, now.month, now.day, 23),
+        DateTime(now.year, now.month, now.day + 1, 23),
+      ]);
+      final prefs = await SharedPreferences.getInstance();
+      final planner = await makePlanner(repository, now: firstMorning);
+      const dateKey = 'reminder_last_morning_date';
+      await planner.onFirstUnlock(firstMorning);
+      final scheduledDate = prefs.getString(dateKey);
+      expect(scheduledDate, isNotNull);
+
+      await planner.setMorningEnabled(false);
+      expect(calls.last.method, 'cancel');
+      expect(calls.last.arguments['id'], ReminderPlanner.morningNotificationId);
+      expect(prefs.getString(dateKey), scheduledDate);
+      await planner.setMorningEnabled(true);
+      await planner.onFirstUnlock(firstMorning);
+      expect(calls.where((call) => call.method == 'zonedSchedule'), hasLength(1));
+
+      final nextDayPlanner = await makePlanner(repository, now: nextMorning);
+      await nextDayPlanner.onFirstUnlock(nextMorning);
+      expect(calls.where((call) => call.method == 'zonedSchedule'), hasLength(2));
+    });
 
     test('does not schedule twice for the same calendar day', () async {
       final calls = _mockNotificationChannel();

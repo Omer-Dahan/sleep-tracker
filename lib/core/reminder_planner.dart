@@ -227,16 +227,7 @@ class ReminderPlanner {
         if (value) {
           await onFirstUnlock(_now());
         } else {
-          final scheduledTime = _prefs.getInt(
-            _scheduleTimeKey(morningNotificationId),
-          );
-          final pending = await _notifications.pendingNotificationRequests();
           await _notifications.cancel(morningNotificationId);
-          if (scheduledTime != null &&
-              scheduledTime > _now().millisecondsSinceEpoch &&
-              pending.any((request) => request.id == morningNotificationId)) {
-            await _prefs.remove(_lastMorningDateKey);
-          }
         }
         if (_usageSource != null) await _planMorningCheck();
       case ReminderKind.stillAwake:
@@ -380,6 +371,12 @@ class ReminderPlanner {
     if (eveningEnabled) await scheduleEvening();
   }
 
+  Future<void> rearmMorning() async {
+    await onFirstUnlock(_now());
+    await planStillAwake();
+    await planMissingNight();
+  }
+
   Future<void> openSystemSettings(ReminderState state) async {
     final method = switch (state) {
       ReminderState.notificationsDisabled => 'openNotificationSettings',
@@ -486,14 +483,14 @@ class ReminderPlanner {
   }
 
   Future<void> _scheduleDailyEvening() async {
-    await _ensureLocalTimeZone();
+    final location = await _localTimeZone();
     final reminderTimeOfDay = await eveningReminderTime;
 
     await _schedule(
       eveningNotificationId,
       ReminderCopy.eveningTitle,
       ReminderCopy.eveningBody,
-      _toTz(_nextOccurrence(reminderTimeOfDay)),
+      tz.TZDateTime.from(_nextOccurrence(reminderTimeOfDay), location),
       _eveningChannel,
       repeatDaily: true,
     );
@@ -505,12 +502,12 @@ class ReminderPlanner {
     final time = _now().add(snoozeDuration);
     await _notifications.cancel(eveningNotificationId);
     await _notifications.cancel(snoozeNotificationId);
-    await _ensureLocalTimeZone();
+    final location = await _localTimeZone();
     await _schedule(
       snoozeNotificationId,
       ReminderCopy.eveningTitle,
       ReminderCopy.eveningBody,
-      _toTz(time),
+      tz.TZDateTime.from(time, location),
       _eveningChannel,
     );
     await _scheduleDailyEvening();
@@ -532,7 +529,6 @@ class ReminderPlanner {
       return;
     }
     if (!morningEnabled || await _blockedBy(_morningChannel) != null) return;
-    await _ensureLocalTimeZone();
 
     final dayKey = DateTime(
       unlockAt.year,
@@ -544,11 +540,12 @@ class ReminderPlanner {
     final latest = await _nightForMorning(unlockAt);
     if (latest == null) return;
 
+    final location = await _localTimeZone();
     final scheduled = await _schedule(
       morningNotificationId,
       ReminderCopy.morningTitle,
       ReminderCopy.morningBody(latest.duration, latest.awakenings),
-      _toTz(scheduledAt),
+      tz.TZDateTime.from(scheduledAt, location),
       _morningChannel,
     );
     if (scheduled) await _prefs.setString(_lastMorningDateKey, dayKey);
@@ -820,33 +817,41 @@ class ReminderPlanner {
   /// across both.
   Future<void> rescheduleOnStartOrBoot() => scheduleEvening();
 
-  /// Loads the timezone database (once) and points [tz.local] at the
-  /// device's current IANA zone, so repeating schedules are matched against
-  /// local wall-clock time and survive DST transitions instead of drifting
-  /// by the DST offset. Falls back to UTC if the platform can't report a
-  /// zone (e.g. in tests, where the native channel isn't mocked).
-  Future<void> _ensureLocalTimeZone() async {
+  Future<tz.Location> _localTimeZone() async {
     if (!_tzDatabaseInitialized) {
       tz_data.initializeTimeZones();
       _tzDatabaseInitialized = true;
     }
 
-    String zoneName;
+    final tz.Location location;
     try {
-      zoneName = (await FlutterTimezone.getLocalTimezone()).identifier;
-    } catch (_) {
-      zoneName = 'UTC';
+      final zoneName = (await FlutterTimezone.getLocalTimezone()).identifier;
+      location = tz.getLocation(zoneName);
+    } on PlatformException {
+      return _deviceOffsetLocation();
+    } on MissingPluginException {
+      return _deviceOffsetLocation();
+    } on ArgumentError {
+      return _deviceOffsetLocation();
+    } on tz.LocationNotFoundException {
+      return _deviceOffsetLocation();
     }
-
-    try {
-      tz.setLocalLocation(tz.getLocation(zoneName));
-    } catch (_) {
-      tz.setLocalLocation(tz.UTC);
-    }
-    await _prefs.setString(_lastTimeZoneKey, zoneName);
+    await _prefs.setString(_lastTimeZoneKey, location.name);
+    return location;
   }
 
-  tz.TZDateTime _toTz(DateTime local) => tz.TZDateTime.from(local, tz.local);
+  Future<tz.Location> _deviceOffsetLocation() async {
+    final offset = _now().toLocal().timeZoneOffset;
+    final hours = offset.abs().inHours.toString().padLeft(2, '0');
+    final minutes = (offset.abs().inMinutes % 60).toString().padLeft(2, '0');
+    // Android's ZoneId accepts a numeric offset, including half-hour zones.
+    final name = "${offset.isNegative ? '-' : '+'}$hours:$minutes";
+    ErrorLog.instance.trace('reminder.timezone_fallback', 'device_offset=$name');
+    await _prefs.setString(_lastTimeZoneKey, name);
+    return tz.Location(name, [], [], [
+      tz.TimeZone(offset.inMilliseconds, isDst: false, abbreviation: name),
+    ]);
+  }
 
   Duration _normalizeTimeOfDay(Duration timeOfDay) {
     const minutesPerDay = 24 * 60;

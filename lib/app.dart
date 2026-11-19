@@ -2,12 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'core/appearance_preferences.dart';
 import 'core/clock_alarm.dart';
-
+import 'core/error_log.dart';
+import 'core/reminder_planner.dart';
 import 'core/scan_clock.dart';
 import 'core/sensor_source.dart';
 import 'core/usage_source.dart';
@@ -217,24 +219,58 @@ class _NavShell extends StatefulWidget {
   State<_NavShell> createState() => _NavShellState();
 }
 
-class _NavShellState extends State<_NavShell> with SingleTickerProviderStateMixin {
+class _NavShellState extends State<_NavShell>
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   int _index = 0;
   int? _previousIndex;
   int _direction = 1;
   bool _ready = false;
+  Future<void> _reminderRefresh = Future.value();
   late final AnimationController _tabController;
 
   @override
   void initState() {
     super.initState();
     _tabController = AnimationController(vsync: this, duration: AppDurations.tabSwitch);
+    WidgetsBinding.instance.addObserver(this);
     _prepare();
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _tabController.dispose();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (_ready && state == AppLifecycleState.resumed) _refreshReminders();
+  }
+
+  void _refreshReminders() {
+    _reminderRefresh = _reminderRefresh.then((_) async {
+      if (!mounted) return;
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.reload();
+        if (prefs.getBool(ReminderPlanner.permissionAskedKey) != true) return;
+        final notifications = FlutterLocalNotificationsPlugin();
+        await ReminderPlanner.initialize(notifications);
+        final planner = ReminderPlanner(
+          nightRepository: widget.nightRepository,
+          notifications: notifications,
+          prefs: prefs,
+          usageSource: widget.usageSource,
+        );
+        await planner.restoreEvening();
+        await planner.rearmMorning();
+      } on PlatformException catch (error) {
+        ErrorLog.instance.trace('reminder.refresh_failed', error.code);
+      } on MissingPluginException {
+        ErrorLog.instance.trace('reminder.refresh_failed', 'missing_plugin');
+      }
+    });
   }
 
   void _selectTab(int value) {
@@ -287,6 +323,9 @@ class _NavShellState extends State<_NavShell> with SingleTickerProviderStateMixi
       unawaited(widget.nightRepository.pruneLocalData());
       unawaited(ScanClock.record());
     }
+    if (!mounted) return;
+    _refreshReminders();
+    await _reminderRefresh;
     if (mounted) setState(() => _ready = true);
   }
 

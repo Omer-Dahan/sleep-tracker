@@ -467,7 +467,10 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
               : AppStrings.settingsSleepWindowSaveFailed;
         });
       }
-      if (saved) await planner.restoreEvening();
+      if (saved) {
+        await planner.restoreEvening();
+        await planner.rearmMorning();
+      }
     });
   }
 
@@ -531,7 +534,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     _planner = planner;
     _prefs = prefs;
     _showSleepWindow(SleepWindowPreference.read(prefs));
-    await _updateReminders((planner) => planner.restoreEvening());
+    await _updateReminders();
   }
 
   Future<void> _updateReminders([
@@ -543,12 +546,6 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     try {
       await _prefs?.reload();
       if (change != null) await change(planner);
-      if ((await planner.status()).state == ReminderState.unscheduled) {
-        await planner.restoreEvening();
-      }
-      await planner.onFirstUnlock(DateTime.now());
-      await planner.planStillAwake();
-      await planner.planMissingNight();
     } on PlatformException catch (error) {
       ErrorLog.instance.trace('reminder.refresh_failed', error.code);
     } on MissingPluginException {
