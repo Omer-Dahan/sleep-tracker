@@ -21,6 +21,11 @@ class AppStrings {
   static const todayAwakenings = 'יקיצות';
   static const todayLastNightTitle = 'הלילה האחרון';
   static const todayDragHint = 'גרור את הקצוות כדי לתקן';
+  static const nightSaveMissing = 'לא ניתן לשמור את התיקון כי הלילה כבר לא קיים.';
+  static const nightSaveDatabase =
+      'לא ניתן לשמור את התיקון עקב תקלה באחסון המקומי. אפשר לנסות שוב.';
+  static const nightSaveUnexpected =
+      'לא ניתן לשמור את התיקון עקב תקלה לא צפויה. אפשר לנסות שוב.';
   static const todaySegmentOne = 'קטע שינה אחד';
   static const todayCorrected = 'תוקן ידנית';
   static const todayWeekTitle = 'השבוע';

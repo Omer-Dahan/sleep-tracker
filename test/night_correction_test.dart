@@ -3,8 +3,91 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sheket/data/night_repository.dart';
 import 'package:sheket/ui/screens/night_screen.dart';
+import 'package:sheket/ui/strings.dart';
+
+Future<void> _pumpPhone(
+  WidgetTester tester,
+  NightRepository repository,
+  Night night,
+) async {
+  await tester.binding.setSurfaceSize(const Size(360, 800));
+  addTearDown(() => tester.binding.setSurfaceSize(null));
+  SharedPreferences.setMockInitialValues({});
+  await tester.pumpWidget(
+    MaterialApp(
+      home: Directionality(
+        textDirection: TextDirection.rtl,
+        child: NightScreen(night: night, repository: repository),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+Finder get _handles => find.byWidgetPredicate(
+  (widget) => widget is GestureDetector && widget.onHorizontalDragStart != null,
+);
 
 void main() {
+  testWidgets('start handle drag saves corrected time on a 360px screen', (
+    tester,
+  ) async {
+    final repository = InMemoryNightRepository();
+    final start = DateTime(2026, 1, 1, 23).toUtc();
+    final end = DateTime(2026, 1, 2, 6).toUtc();
+    final night = await repository.upsertNight(
+      start: start,
+      end: end,
+      awakenings: 0,
+      segments: [NightSegment(startUtc: start, endUtc: end)],
+    );
+    await _pumpPhone(tester, repository, night);
+
+    expect(find.text('23:00 עד 06:00'), findsOneWidget);
+    expect(find.text(AppStrings.todayDragHint), findsOneWidget);
+    final handle = tester.getRect(_handles.first);
+    expect(handle.width, greaterThanOrEqualTo(44));
+    expect(handle.height, greaterThanOrEqualTo(56));
+
+    // Begin outside the old 20px hit area, over the screen-on block.
+    await tester.dragFrom(
+      handle.center - const Offset(16, 0),
+      const Offset(60, 0),
+    );
+    await tester.pumpAndSettle();
+
+    // The 286px track spans 13 hours, so 60px advances about 164 minutes.
+    expect(find.text('01:43 עד 06:00'), findsOneWidget);
+    final saved = (await repository.latestNight())!;
+    expect(saved.id, night.id);
+    expect(saved.startUtc.difference(start).inMinutes, 163);
+    expect(saved.endUtc, end);
+    expect(saved.corrected, isTrue);
+  });
+
+  testWidgets('failed drag save shows the Hebrew reason', (tester) async {
+    final repository = InMemoryNightRepository();
+    final start = DateTime(2026, 1, 1, 23).toUtc();
+    final end = DateTime(2026, 1, 2, 6).toUtc();
+    final night = await repository.upsertNight(
+      start: start,
+      end: end,
+      awakenings: 0,
+    );
+    // The displayed night has since been removed from the repository.
+    await _pumpPhone(tester, InMemoryNightRepository(), night);
+
+    await tester.drag(_handles.last, const Offset(60, 0));
+    await tester.pumpAndSettle();
+
+    expect(find.text('23:00 עד 08:43'), findsOneWidget);
+    expect(
+      find.text('לא ניתן לשמור את התיקון כי הלילה כבר לא קיים.'),
+      findsOneWidget,
+    );
+    expect(find.widgetWithText(FilledButton, 'שמירת תיקון'), findsOneWidget);
+  });
+
   testWidgets(
     'three identical corrections each save a single 15 minute shift',
     (tester) async {
