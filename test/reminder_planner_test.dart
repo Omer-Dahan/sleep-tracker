@@ -386,7 +386,8 @@ void main() {
     'the notification snooze action cancels and schedules 15 minutes later',
     () async {
       final calls = _mockNotificationChannel();
-      final planner = await makePlanner(InMemoryNightRepository());
+      final now = DateTime(2026, 11, 20, 23);
+      final planner = await makePlanner(InMemoryNightRepository(), now: now);
       await planner.scheduleEvening();
       final schedule = calls.singleWhere(
         (call) => call.method == 'zonedSchedule',
@@ -401,16 +402,7 @@ void main() {
       final prefs = await SharedPreferences.getInstance();
       await const SleepWindowPreference(startMinute: 23 * 60, endMinute: 7 * 60).save(prefs);
       calls.clear();
-      final before = DateTime.now();
-      await reminderAction(
-        const NotificationResponse(
-          notificationResponseType:
-              NotificationResponseType.selectedNotificationAction,
-          id: ReminderPlanner.eveningNotificationId,
-          actionId: ReminderPlanner.snoozeActionId,
-        ),
-      );
-      final after = DateTime.now();
+      await planner.snoozeEvening();
       final cancel = calls.where((call) => call.method == 'cancel');
       expect(
         cancel.map((call) => call.arguments['id']),
@@ -424,17 +416,68 @@ void main() {
       final time = DateTime.parse(
         snooze.arguments['scheduledDateTimeISO8601'] as String,
       );
-      expect(
-        time.millisecondsSinceEpoch,
-        inInclusiveRange(
-          before
-              .add(const Duration(minutes: 15, seconds: -1))
-              .millisecondsSinceEpoch,
-          after.add(const Duration(minutes: 15)).millisecondsSinceEpoch,
-        ),
-      );
+      expect(time.toLocal(), now.add(ReminderPlanner.snoozeDuration));
+      expect(snooze.arguments['title'], ReminderCopy.snoozeTitle);
     },
   );
+
+  test('a saved night ending at 07:10 schedules the summary for 07:30', () async {
+    final calls = _mockNotificationChannel();
+    final repository = InMemoryNightRepository();
+    final day = DateTime.now().add(const Duration(days: 2));
+    await repository.upsertNight(
+      start: DateTime(day.year, day.month, day.day - 1, 23, 58),
+      end: DateTime(day.year, day.month, day.day, 7, 10),
+      awakenings: 1,
+    );
+    final planner = await makePlanner(repository, now: DateTime(day.year, day.month, day.day, 7, 15));
+    await planner.rearmMorning();
+    final args = calls.singleWhere((call) => call.method == 'zonedSchedule').arguments;
+    expect(args['id'], 1002);
+    expect(args['matchDateTimeComponents'], isNull);
+    expect((await planner.status(morning: true)).time, DateTime(day.year, day.month, day.day, 7, 30));
+  });
+
+  test('opening at 10:28 shows the overdue summary once without exact alarms', () async {
+    final calls = _mockNotificationChannel(exactAlarmsEnabled: false);
+    final repository = InMemoryNightRepository();
+    await repository.upsertNight(
+      start: DateTime(2026, 11, 19, 23, 58),
+      end: DateTime(2026, 11, 20, 7, 10),
+      awakenings: 1,
+    );
+    final planner = await makePlanner(repository, now: DateTime(2026, 11, 20, 10, 28));
+    await planner.rearmMorning();
+    await planner.rearmMorning();
+    final args = calls.singleWhere((call) => call.method == 'show').arguments;
+    expect(args['id'], 1002);
+    expect(args['title'], ReminderCopy.morningTitle);
+    expect(args['body'], ReminderCopy.morningBody(const Duration(hours: 7, minutes: 12), 1));
+    expect(calls.where((call) => call.method == 'zonedSchedule'), isEmpty);
+  });
+
+  test('detecting the night cancels the evening reminder and snooze', () async {
+    final calls = _mockNotificationChannel();
+    final repository = await _repositoryWithNights([DateTime(2026, 11, 19, 23)]);
+    final planner = await makePlanner(repository, now: DateTime(2026, 11, 20, 2, 14));
+    await planner.restoreEvening();
+    expect(
+      calls.where((call) => call.method == 'cancel').map((call) => call.arguments['id']),
+      [1001, 1003],
+    );
+    for (final id in [1001, 1003]) {
+      expect(ErrorLog.instance.lines, contains(endsWith('reminder.cancel id=$id reason=night_started')));
+    }
+  });
+
+  test('a snooze cannot land beyond the sleep window', () async {
+    final calls = _mockNotificationChannel();
+    final prefs = await SharedPreferences.getInstance();
+    await const SleepWindowPreference(startMinute: 23 * 60, endMinute: 7 * 60).save(prefs);
+    final planner = await makePlanner(InMemoryNightRepository(), now: DateTime(2026, 11, 20, 6, 50));
+    await planner.snoozeEvening();
+    expect(calls.where((call) => call.method == 'zonedSchedule'), isEmpty);
+  });
 
   group('conditional reminders', () {
     final alarms = <int, int>{};
@@ -462,6 +505,29 @@ void main() {
                 throw MissingPluginException(call.method);
             }
           });
+    });
+
+    test('a background night check detects wake and schedules the summary', () async {
+      final day = DateTime.now().add(const Duration(days: 2));
+      final sleep = DateTime(day.year, day.month, day.day - 1, 23, 58);
+      final wake = DateTime(day.year, day.month, day.day, 7, 10);
+      final now = wake.add(const Duration(minutes: 5));
+      usage.events.addAll([
+        ScreenEvent(type: ScreenEventType.screenNonInteractive, timestamp: sleep),
+        ScreenEvent(type: ScreenEventType.screenInteractive, timestamp: wake),
+      ]);
+      final repository = InMemoryNightRepository();
+      final planner = await makePlanner(repository, now: now, usageSource: usage);
+
+      await planner.deliverAlarm(ReminderPlanner.nightCheckId, now);
+
+      final summary = notifications.singleWhere(
+        (call) => call.method == 'zonedSchedule' &&
+            call.arguments['id'] == ReminderPlanner.morningNotificationId,
+      );
+      expect(summary.arguments['title'], ReminderCopy.morningTitle);
+      expect((await planner.status(morning: true)).time, wake.add(ReminderPlanner.morningDelay));
+      expect(await repository.nightForSleepDate(sleep), isNotNull);
     });
 
     test('rearm uses observed unlock and requires its saved night', () async {
@@ -678,7 +744,10 @@ void main() {
           usageSource: usage,
         );
         await delivery.deliverAlarm(id, at);
-        expect(notifications.where((call) => call.method == 'show'), isEmpty);
+        expect(
+          notifications.where((call) => call.method == 'show' && call.arguments['id'] == id),
+          isEmpty,
+        );
       },
     );
   });

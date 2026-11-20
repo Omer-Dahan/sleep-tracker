@@ -18,6 +18,8 @@ class ReminderCopy {
   static const eveningTitle = 'כבר כמעט זמן לישון';
   static const eveningBody =
       'עוד חצי שעה השעה שבה אתה הולך לישון בדרך כלל. כבה את המסך ותן לעצמך להירדם.';
+  static const snoozeTitle = 'עדיין ער?';
+  static const snoozeBody = 'אם אתה מתכונן לישון, זה זמן טוב להניח את הטלפון.';
   static const morningTitle = 'בוקר טוב';
 
   static String morningBody(Duration sleepDuration, int awakenings) {
@@ -88,8 +90,8 @@ Future<void> runBackgroundReminder() async {
     );
     final id = delivery['id']!;
     if (id == 0) {
-      await planner.planStillAwake();
-      await planner.planMissingNight();
+      await planner.restoreEvening();
+      await planner.rearmMorning();
     } else {
       await planner.deliverAlarm(
         id,
@@ -140,6 +142,9 @@ class ReminderPlanner {
   static const stillAwakeNotificationId = 1005;
   static const missingNightNotificationId = 1006;
   static const morningCheckId = 1007;
+  static const nightCheckId = 1008;
+  static const _nightCheckInterval = Duration(minutes: 15);
+  static const _clearedEveningDateKey = 'reminder_cleared_evening_date';
   static const _morningCheckTime = Duration(hours: 11);
   static const snoozeActionId = 'snooze_evening';
 
@@ -229,14 +234,18 @@ class ReminderPlanner {
     switch (kind) {
       case ReminderKind.evening:
         await scheduleEvening();
+        await _planNightCheck();
       case ReminderKind.morning:
         if (value) {
-          await _scheduleMorning(_now(), observedUnlock: false);
+          await _planMorningSummary();
         } else {
           await _notifications.cancel(morningNotificationId);
           _skip(morningNotificationId, 'disabled');
         }
-        if (_usageSource != null) await _planMorningCheck();
+        if (_usageSource != null) {
+          await _planMorningCheck();
+          await _planNightCheck();
+        }
       case ReminderKind.stillAwake:
         await planStillAwake();
         await _planMorningCheck();
@@ -341,18 +350,10 @@ class ReminderPlanner {
         final saved = _prefs.getInt(_scheduleTimeKey(id));
         if (saved == null) continue;
         var time = DateTime.fromMillisecondsSinceEpoch(saved);
-        if (id == eveningNotificationId) {
-          final now = _now();
-          time = DateTime(now.year, now.month, now.day, time.hour, time.minute);
-          if (!time.isAfter(now)) {
-            time = DateTime(
-              now.year,
-              now.month,
-              now.day + 1,
-              time.hour,
-              time.minute,
-            );
-          }
+        if (id == eveningNotificationId && !time.isAfter(_now())) {
+          time = _nextOccurrence(
+            Duration(hours: time.hour, minutes: time.minute),
+          );
         }
         if (time.isAfter(_now())) {
           return (state: ReminderState.scheduled, time: time);
@@ -378,11 +379,13 @@ class ReminderPlanner {
 
   Future<void> rearmMorning() async {
     await _planMorningSummary();
+    if (_usageSource == null) return;
     await planStillAwake();
     await planMissingNight();
+    await _planNightCheck();
   }
 
-  Future<void> _planMorningSummary() async {
+  Future<void> _planMorningSummary({bool syncNight = false}) async {
     final now = _now().toLocal();
     final source = _usageSource;
     final since = _yesterdayNoon(now);
@@ -394,6 +397,13 @@ class ReminderPlanner {
           unlock.year == now.year &&
           unlock.month == now.month &&
           unlock.day == now.day) {
+        if (syncNight) {
+          await _nightRepository.syncFromUsageSource(
+            source,
+            lookbackDays: 1,
+            now: now,
+          );
+        }
         await onFirstUnlock(unlock);
         return;
       }
@@ -498,44 +508,98 @@ class ReminderPlanner {
   /// occurrence. A no-op when the user has disabled it.
   Future<void> scheduleEvening() async {
     if (!eveningEnabled) {
-      await _notifications.cancel(eveningNotificationId);
-      await _notifications.cancel(snoozeNotificationId);
-      _skip(eveningNotificationId, 'disabled');
+      await _cancelEvening('disabled');
       return;
     }
+    final now = _now();
+    final bounds = await _eveningBounds(now);
+    final started = await _clearEveningIfNightStarted(bounds.floor, now);
     final blocked = await _blockedBy(_eveningChannel);
     if (blocked != null) return _skip(eveningNotificationId, blocked.name);
 
-    await _scheduleDailyEvening();
+    await _scheduleDailyEvening(after: started ? bounds.ceiling : null);
   }
 
-  Future<void> _scheduleDailyEvening() async {
+  Future<void> _scheduleDailyEvening({DateTime? after}) async {
     final location = await _localTimeZone();
     final reminderTimeOfDay = await eveningReminderTime;
 
+    final next = _nextOccurrence(reminderTimeOfDay);
+    final skipTonight = after != null && !next.isAfter(after);
+    // A daily time match would pick tonight even if the date were tomorrow.
     await _schedule(
       eveningNotificationId,
       ReminderCopy.eveningTitle,
       ReminderCopy.eveningBody,
-      tz.TZDateTime.from(_nextOccurrence(reminderTimeOfDay), location),
+      tz.TZDateTime.from(
+        skipTonight ? _nextOccurrence(reminderTimeOfDay, after: after) : next,
+        location,
+      ),
       _eveningChannel,
-      repeatDaily: true,
+      repeatDaily: !skipTonight,
     );
   }
 
-  /// Snoozes the evening reminder by [snoozeDuration], re-firing it once.
+  Future<({DateTime floor, DateTime ceiling})> _eveningBounds(
+    DateTime now,
+  ) async {
+    final start = await eveningReminderTime;
+    final noon = DateTime(
+      now.year,
+      now.month,
+      now.day - (now.hour < 12 ? 1 : 0),
+      12,
+    );
+    final floor = DateTime(
+      noon.year,
+      noon.month,
+      noon.day + (start.inHours < 12 ? 1 : 0),
+      start.inHours,
+      start.inMinutes.remainder(60),
+    );
+    final window = SleepWindowPreference.read(_prefs);
+    final ceiling =
+        window?.boundsFor(noon).ceiling ??
+        DateTime(noon.year, noon.month, noon.day + 1, 12);
+    return (floor: floor, ceiling: ceiling);
+  }
+
+  Future<void> _cancelEvening(String reason) async {
+    for (final id in [eveningNotificationId, snoozeNotificationId]) {
+      await _notifications.cancel(id);
+      ErrorLog.instance.trace('reminder.cancel', 'id=$id reason=$reason');
+    }
+  }
+
+  Future<bool> _clearEveningIfNightStarted(DateTime floor, DateTime now) async {
+    final key = sleepDateKey(now);
+    if (_prefs.getString(_clearedEveningDateKey) == key) return true;
+    if (!await _nightStarted(floor, now)) return false;
+    await _cancelEvening('night_started');
+    await _prefs.setString(_clearedEveningDateKey, key);
+    return true;
+  }
+
   Future<void> snoozeEvening() async {
-    if (!eveningEnabled) return _skip(snoozeNotificationId, 'disabled');
+    const id = snoozeNotificationId;
+    if (!eveningEnabled) return _skip(id, 'disabled');
+    final now = _now();
+    final time = now.add(snoozeDuration);
+    final bounds = await _eveningBounds(now);
+    if (await _clearEveningIfNightStarted(bounds.floor, now)) {
+      return _skip(id, 'night_started');
+    }
+    if (now.isBefore(bounds.floor) || !time.isBefore(bounds.ceiling)) {
+      return _skip(id, 'outside_sleep_window');
+    }
     final blocked = await _blockedBy(_eveningChannel);
-    if (blocked != null) return _skip(snoozeNotificationId, blocked.name);
-    final time = _now().add(snoozeDuration);
-    await _notifications.cancel(eveningNotificationId);
-    await _notifications.cancel(snoozeNotificationId);
+    if (blocked != null) return _skip(id, blocked.name);
+    await _cancelEvening('snoozed');
     final location = await _localTimeZone();
     await _schedule(
-      snoozeNotificationId,
-      ReminderCopy.eveningTitle,
-      ReminderCopy.eveningBody,
+      id,
+      ReminderCopy.snoozeTitle,
+      ReminderCopy.snoozeBody,
       tz.TZDateTime.from(time, location),
       _eveningChannel,
     );
@@ -559,20 +623,18 @@ class ReminderPlanner {
     final day = DateTime(unlockAt.year, unlockAt.month, unlockAt.day);
     final tomorrow = DateTime(day.year, day.month, day.day + 1);
     if (!now.isBefore(tomorrow)) return _skip(id, 'unlock_day_elapsed');
-    final requested = unlockAt.add(morningDelay);
-    final scheduledAt = requested.isAfter(now)
-        ? requested
-        : now.add(const Duration(seconds: 2));
-    if (!scheduledAt.isBefore(tomorrow)) {
-      return _skip(id, 'delivery_after_unlock_day');
-    }
     if (!morningEnabled) return _skip(id, 'disabled');
-    final blocked = await _blockedBy(_morningChannel);
-    if (blocked != null) return _skip(id, blocked.name);
 
     final dayKey = day.toIso8601String();
     if (_prefs.getString(_lastMorningDateKey) == dayKey) {
-      return _skip(id, 'already_scheduled_today');
+      final scheduled = _prefs.getInt(_scheduleTimeKey(id));
+      if (scheduled == null ||
+          scheduled > now.millisecondsSinceEpoch ||
+          !(await _notifications.pendingNotificationRequests()).any(
+            (request) => request.id == id,
+          )) {
+        return _skip(id, 'already_scheduled_today');
+      }
     }
 
     final latest = await _nightForMorning(unlockAt, completed: false);
@@ -582,15 +644,37 @@ class ReminderPlanner {
     }
     // A user correction or end offset can put the saved end after the observed
     // unlock. A completed screen-event window already establishes the wake.
-    final location = await _localTimeZone();
-    final scheduled = await _schedule(
-      morningNotificationId,
-      ReminderCopy.morningTitle,
-      ReminderCopy.morningBody(latest.duration, latest.awakenings),
-      tz.TZDateTime.from(scheduledAt, location),
-      _morningChannel,
+    final target = (observedUnlock ? unlockAt : latest.endUtc).add(
+      morningDelay,
     );
-    if (scheduled) await _prefs.setString(_lastMorningDateKey, dayKey);
+    final body = ReminderCopy.morningBody(latest.duration, latest.awakenings);
+    if (!target.isAfter(now.add(const Duration(seconds: 2)))) {
+      if (!await _notificationsEnabled(_morningChannel)) {
+        return _skip(id, 'notificationsDisabled');
+      }
+      await _notifications.cancel(id);
+      await _notifications.show(
+        id,
+        ReminderCopy.morningTitle,
+        body,
+        const NotificationDetails(android: _morningChannel),
+      );
+      ErrorLog.instance.trace('reminder.show', 'id=$id local=${_now()}');
+    } else {
+      final blocked = await _blockedBy(_morningChannel);
+      if (blocked != null) return _skip(id, blocked.name);
+      final location = await _localTimeZone();
+      if (!await _schedule(
+        id,
+        ReminderCopy.morningTitle,
+        body,
+        tz.TZDateTime.from(target, location),
+        _morningChannel,
+      )) {
+        return;
+      }
+    }
+    await _prefs.setString(_lastMorningDateKey, dayKey);
   }
 
   DateTime _yesterdayNoon(DateTime morning) =>
@@ -725,6 +809,43 @@ class ReminderPlanner {
     await _skipAlarm(id, 'no_enabled_and_permitted_reminder');
   }
 
+  Future<DateTime?> _alarmTime(int id) async {
+    final millis = await _alarmChannel.invokeMethod<int>('time', {'id': id});
+    return millis == null ? null : DateTime.fromMillisecondsSinceEpoch(millis);
+  }
+
+  // Usage events are queried on demand. Wake during the sleep window so the
+  // night can be detected even if the activity stays closed.
+  Future<void> _planNightCheck() async {
+    if (_usageSource == null) return;
+    const id = nightCheckId;
+    if ((!morningEnabled && !eveningEnabled) || !await _hasUsageAccess()) {
+      return _cancelAlarm(id);
+    }
+    final now = _now();
+    final bounds = await _eveningBounds(now);
+    final dayKey = DateTime(now.year, now.month, now.day).toIso8601String();
+    final finished =
+        now.hour < 12 &&
+        (!morningEnabled || _prefs.getString(_lastMorningDateKey) == dayKey) &&
+        (!eveningEnabled ||
+            _prefs.getString(_clearedEveningDateKey) == sleepDateKey(now));
+    final limit = bounds.ceiling.add(morningDelay);
+    final DateTime next;
+    if (now.isBefore(bounds.floor)) {
+      next = bounds.floor;
+    } else if (finished || !now.isBefore(limit)) {
+      next = _nextOccurrence(await eveningReminderTime);
+    } else {
+      final pending = await _alarmTime(id);
+      next = now.add(_nightCheckInterval);
+      if (pending != null && pending.isAfter(now) && !pending.isAfter(next)) {
+        return;
+      }
+    }
+    await _scheduleAlarm(id, next);
+  }
+
   void _skip(int id, String reason) {
     ErrorLog.instance.trace(
       'reminder.schedule_skipped',
@@ -762,6 +883,18 @@ class ReminderPlanner {
 
   Future<void> deliverAlarm(int id, DateTime due) async {
     final now = _now();
+    if (id == nightCheckId) {
+      try {
+        if (!await _hasUsageAccess()) return;
+        await scheduleEvening();
+        if (morningEnabled && now.hour < 12) {
+          await _planMorningSummary(syncNight: true);
+        }
+      } finally {
+        await _planNightCheck();
+      }
+      return;
+    }
     if (id == stillAwakeNotificationId) {
       final start = due.subtract(eveningLeadTime);
       final window = SleepWindowPreference.read(_prefs);
@@ -882,6 +1015,7 @@ class ReminderPlanner {
         events.isEmpty ? 'no_events' : 'no_unlock',
       );
     }
+    await _clearEveningIfNightStarted(window.start, _now());
     await onFirstUnlock(window.observedEnd ?? window.end);
   }
 
@@ -949,8 +1083,8 @@ class ReminderPlanner {
     return Duration(minutes: minutes < 0 ? minutes + minutesPerDay : minutes);
   }
 
-  DateTime _nextOccurrence(Duration timeOfDay) {
-    final now = _now();
+  DateTime _nextOccurrence(Duration timeOfDay, {DateTime? after}) {
+    final now = after ?? _now();
     var scheduled = DateTime(
       now.year,
       now.month,

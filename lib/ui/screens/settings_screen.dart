@@ -595,7 +595,12 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       null => ('בודקים את מצב התזכורת…', null),
       ReminderState.off => ('כבויה', null),
       ReminderState.scheduled =>
-        ('פעילה ומתוזמנת לשעה ${_clockLabel(status!.time!)}', null),
+        (
+          kind == ReminderKind.morning
+              ? 'סיכום הבוקר הבא בשעה ${_clockLabel(status!.time!)}'
+              : 'פעילה ומתוזמנת לשעה ${_clockLabel(status!.time!)}',
+          null,
+        ),
       ReminderState.unscheduled => (
         kind == ReminderKind.morning ? 'אין סיכום נוסף מתוזמן להיום' : 'אין התראה מתוזמנת כרגע',
         null,
