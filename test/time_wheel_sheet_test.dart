@@ -47,7 +47,12 @@ void main() {
     expect(tester.getCenter(wheels.first).dx, greaterThan(separator.dx));
     expect(tester.getCenter(wheels.last).dx, lessThan(separator.dx));
     expect(tester.getCenter(find.text('23')).dy, separator.dy);
-    expect(tester.getCenter(find.text('00')).dy, separator.dy);
+    expect(
+      tester.getCenter(
+        find.descendant(of: wheels.last, matching: find.text('00')),
+      ).dy,
+      separator.dy,
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -81,7 +86,6 @@ void main() {
       final wheel = tester.widget<ListWheelScrollView>(
         find.byType(ListWheelScrollView).last,
       );
-      expect(wheel.childDelegate.estimatedChildCount, 12);
       final controller = wheel.controller! as FixedExtentScrollController;
       for (var index = 0; index < 12; index++) {
         controller.jumpToItem(index);
@@ -99,4 +103,51 @@ void main() {
       semantics.dispose();
     },
   );
+
+  testWidgets('hours wheel wraps forward past 23 to 00 and 01', (
+    tester,
+  ) async {
+    final result = await openSheet(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('אישור'));
+    await tester.pumpAndSettle();
+    expect(await result(), const TimeOfDay(hour: 1, minute: 0));
+  });
+
+  testWidgets('minutes wheel wraps forward from 55 to 00', (tester) async {
+    await openSheet(tester);
+    final wheel = tester.widget<ListWheelScrollView>(
+      find.byType(ListWheelScrollView).last,
+    );
+    final controller = wheel.controller! as FixedExtentScrollController;
+    controller.jumpToItem(11);
+    await tester.pumpAndSettle();
+    controller.jumpToItem(12);
+    await tester.pumpAndSettle();
+    expect(controller.selectedItem % 12, 0);
+    final row = find.byWidgetPredicate(
+      (widget) =>
+          widget is Semantics &&
+          widget.properties.label == 'דקות' &&
+          widget.properties.value == '00' &&
+          widget.properties.selected == true,
+    );
+    expect(row, findsOneWidget);
+  });
+
+  testWidgets('three steps back from 23:00 land on 20', (tester) async {
+    final result = await openSheet(tester);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('אישור'));
+    await tester.pumpAndSettle();
+    expect(await result(), const TimeOfDay(hour: 20, minute: 0));
+  });
 }

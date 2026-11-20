@@ -61,8 +61,9 @@ class _TimeWheelSheetState extends State<_TimeWheelSheet> {
     Navigator.pop(
       context,
       TimeOfDay(
-        hour: _hours.selectedItem,
-        minute: _minutes.selectedItem * widget.minuteStep,
+        hour: _hours.selectedItem % 24,
+        minute: (_minutes.selectedItem % (60 ~/ widget.minuteStep)) *
+            widget.minuteStep,
       ),
     );
   }
@@ -210,11 +211,11 @@ class _TimeWheel extends StatefulWidget {
 }
 
 class _TimeWheelState extends State<_TimeWheel> {
-  late int _selected = widget.controller.initialItem;
+  late int _selected = widget.controller.initialItem % widget.count;
   bool _showFocus = false;
 
   void _select(int index) {
-    widget.controller.jumpToItem(index.clamp(0, widget.count - 1));
+    widget.controller.jumpToItem(index);
   }
 
   @override
@@ -240,10 +241,10 @@ class _TimeWheelState extends State<_TimeWheel> {
           controller: widget.controller,
           itemExtent: _rowHeight,
           physics: const FixedExtentScrollPhysics(),
-          onSelectedItemChanged: (index) => setState(() => _selected = index),
-          childDelegate: ListWheelChildBuilderDelegate(
-            childCount: widget.count,
-            builder: (context, index) {
+          onSelectedItemChanged: (index) =>
+              setState(() => _selected = index % widget.count),
+          childDelegate: ListWheelChildLoopingListDelegate(
+            children: List.generate(widget.count, (index) {
               final value = (index * widget.step).toString().padLeft(2, '0');
               final selected = index == _selected;
               return Semantics(
@@ -280,7 +281,7 @@ class _TimeWheelState extends State<_TimeWheel> {
                   ),
                 ),
               );
-            },
+            }),
           ),
         ),
       ),

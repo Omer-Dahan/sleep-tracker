@@ -141,6 +141,29 @@ void main() {
     expect(prefs.getStringList(SleepWindowPreference.key), ['1325', '420']);
   });
 
+  testWidgets('moving the start hour wheel forward past midnight wraps', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({
+      SleepWindowPreference.key: ['1380', '420'],
+    });
+    await pumpSettings(tester);
+    final prefs = await SharedPreferences.getInstance();
+    final start = find.widgetWithText(TextButton, '23:00');
+
+    await tap(tester, start);
+    final hours = find.byType(ListWheelScrollView).first;
+    final controller =
+        tester.widget<ListWheelScrollView>(hours).controller!
+            as FixedExtentScrollController;
+    controller.jumpToItem(controller.selectedItem + 2);
+    await tester.pumpAndSettle();
+    await tap(tester, find.widgetWithText(TextButton, 'אישור'));
+
+    expect(prefs.getStringList(SleepWindowPreference.key), ['60', '420']);
+    expect(find.text('הלילה יוזהה בין 01:00 ל-07:00'), findsOneWidget);
+  });
+
   group('blocked reminder status', () {
     for (final notificationBlocked in [true, false]) {
       testWidgets(
