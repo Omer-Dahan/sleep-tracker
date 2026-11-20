@@ -95,19 +95,22 @@ class _TimeWheelSheetState extends State<_TimeWheelSheet> {
                 ),
               ),
               const SizedBox(height: AppSpacing.lg),
-              const Row(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  SizedBox(
-                    width: _wheelWidth,
-                    child: Text('שעה', textAlign: TextAlign.center),
-                  ),
-                  SizedBox(width: AppSpacing.xl),
-                  SizedBox(
-                    width: _wheelWidth,
-                    child: Text('דקות', textAlign: TextAlign.center),
-                  ),
-                ],
+              const Directionality(
+                textDirection: TextDirection.ltr,
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    SizedBox(
+                      width: _wheelWidth,
+                      child: Text('שעה', textAlign: TextAlign.center),
+                    ),
+                    SizedBox(width: AppSpacing.xl),
+                    SizedBox(
+                      width: _wheelWidth,
+                      child: Text('דקות', textAlign: TextAlign.center),
+                    ),
+                  ],
+                ),
               ),
               const SizedBox(height: AppSpacing.xs),
               Stack(
@@ -131,35 +134,38 @@ class _TimeWheelSheetState extends State<_TimeWheelSheet> {
                       child: const SizedBox(height: _rowHeight),
                     ),
                   ),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      _TimeWheel(
-                        label: 'שעה',
-                        controller: _hours,
-                        count: 24,
-                        step: 1,
-                        autofocus: true,
-                      ),
-                      SizedBox(
-                        width: AppSpacing.xl,
-                        child: ExcludeSemantics(
-                          child: Text(
-                            ':',
-                            textAlign: TextAlign.center,
-                            style: theme.textTheme.headlineSmall?.copyWith(
-                              fontFamily: AppFonts.body,
+                  Directionality(
+                    textDirection: TextDirection.ltr,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        _TimeWheel(
+                          label: 'שעה',
+                          controller: _hours,
+                          count: 24,
+                          step: 1,
+                          autofocus: true,
+                        ),
+                        SizedBox(
+                          width: AppSpacing.xl,
+                          child: ExcludeSemantics(
+                            child: Text(
+                              ':',
+                              textAlign: TextAlign.center,
+                              style: theme.textTheme.headlineSmall?.copyWith(
+                                fontFamily: AppFonts.body,
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                      _TimeWheel(
-                        label: 'דקות',
-                        controller: _minutes,
-                        count: 60 ~/ widget.minuteStep,
-                        step: widget.minuteStep,
-                      ),
-                    ],
+                        _TimeWheel(
+                          label: 'דקות',
+                          controller: _minutes,
+                          count: 60 ~/ widget.minuteStep,
+                          step: widget.minuteStep,
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),

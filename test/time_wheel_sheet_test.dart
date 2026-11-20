@@ -44,14 +44,18 @@ void main() {
     await openSheet(tester);
     final wheels = find.byType(ListWheelScrollView);
     final separator = tester.getCenter(find.text(':'));
-    expect(tester.getCenter(wheels.first).dx, greaterThan(separator.dx));
-    expect(tester.getCenter(wheels.last).dx, lessThan(separator.dx));
+    expect(tester.getCenter(wheels.first).dx, lessThan(separator.dx));
+    expect(tester.getCenter(wheels.last).dx, greaterThan(separator.dx));
     expect(tester.getCenter(find.text('23')).dy, separator.dy);
     expect(
       tester.getCenter(
         find.descendant(of: wheels.last, matching: find.text('00')),
       ).dy,
       separator.dy,
+    );
+    expect(
+      tester.getCenter(find.text('שעה')).dx,
+      lessThan(tester.getCenter(find.text('דקות')).dx),
     );
     expect(tester.takeException(), isNull);
   });
