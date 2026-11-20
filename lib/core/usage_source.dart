@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'models.dart';
 
@@ -20,6 +21,19 @@ class PlatformUsageSource implements UsageSource {
 
   final MethodChannel _channel;
 
+  static const _reminderActionsKey = 'reminder_action_times';
+
+  static Future<void> recordReminderAction(DateTime at) async {
+    final prefs = SharedPreferencesAsync();
+    final actions = await prefs.getStringList(_reminderActionsKey);
+    final cutoff = at.subtract(const Duration(days: 31)).millisecondsSinceEpoch;
+    await prefs.setStringList(_reminderActionsKey, [
+      for (final value in actions ?? <String>[])
+        if ((int.tryParse(value) ?? 0) >= cutoff) value,
+      '${at.millisecondsSinceEpoch}',
+    ]);
+  }
+
   @override
   Future<bool> hasPermission() async {
     final granted = await _channel.invokeMethod<bool>('hasPermission');
@@ -38,9 +52,20 @@ class PlatformUsageSource implements UsageSource {
       'endMs': end.millisecondsSinceEpoch,
     });
     if (raw == null) return const [];
-    return raw
-        .map((entry) => ScreenEvent.fromWire(entry! as Map<Object?, Object?>))
-        .toList();
+    final prefs = SharedPreferencesAsync();
+    final actions = await prefs.getStringList(_reminderActionsKey);
+    return [
+      for (final entry in raw)
+        ScreenEvent.fromWire(entry! as Map<Object?, Object?>),
+      for (final value in actions ?? <String>[])
+        if (int.tryParse(value) case final int millis
+            when millis >= start.millisecondsSinceEpoch &&
+                millis < end.millisecondsSinceEpoch)
+          ScreenEvent(
+            type: ScreenEventType.userInteraction,
+            timestamp: DateTime.fromMillisecondsSinceEpoch(millis),
+          ),
+    ]..sort((a, b) => a.timestamp.compareTo(b.timestamp));
   }
 }
 

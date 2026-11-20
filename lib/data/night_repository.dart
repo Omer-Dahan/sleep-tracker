@@ -186,6 +186,7 @@ int countAwakenings(List<ScreenEvent> events, SleepWindow window) {
         }
       case ScreenEventType.keyguardShown:
       case ScreenEventType.keyguardHidden:
+      case ScreenEventType.userInteraction:
       case ScreenEventType.deviceShutdown:
         break;
     }

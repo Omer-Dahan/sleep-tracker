@@ -52,6 +52,12 @@ const _alarmChannel = MethodChannel('sheket/reminder_alarms');
 @pragma('vm:entry-point')
 Future<void> reminderAction(NotificationResponse response) async {
   if (response.actionId != ReminderPlanner.snoozeActionId) return;
+  final actionTime = DateTime.now();
+  try {
+    await PlatformUsageSource.recordReminderAction(actionTime);
+  } catch (error) {
+    ErrorLog.instance.trace('reminder.action_record_failed', error.toString());
+  }
   final prefs = await SharedPreferences.getInstance();
   await prefs.reload();
   try {

@@ -102,7 +102,8 @@ void main() {
       if (usePreference) {
         expect(ErrorLog.instance.lines, contains(endsWith(
           'sleep.start.trim original_start=${originalStart.toIso8601String()} '
-          'trimmed_start=${start.toIso8601String()}',
+          'trimmed_start=${start.toIso8601String()} '
+          'evidence=none reason=no_usage_after_floor',
         )));
         expect(ErrorLog.instance.lines, contains(endsWith(
           'sleep.end.trim original_end=${originalEnd.toIso8601String()} '

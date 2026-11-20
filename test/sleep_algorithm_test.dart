@@ -3,11 +3,92 @@ import 'package:sheket/core/error_log.dart';
 import 'package:sheket/core/learned_bedtime.dart';
 import 'package:sheket/core/models.dart';
 import 'package:sheket/core/sleep_algorithm.dart';
+import 'package:sheket/core/sleep_window_preference.dart';
 
 ScreenEvent _off(DateTime t) => ScreenEvent(type: ScreenEventType.screenNonInteractive, timestamp: t);
 ScreenEvent _on(DateTime t) => ScreenEvent(type: ScreenEventType.screenInteractive, timestamp: t);
 
 void main() {
+  group('preferred sleep window', () {
+    const preference = SleepWindowPreference(
+      startMinute: 23 * 60,
+      endMinute: 8 * 60,
+    );
+    final earlyOff = DateTime(2026, 1, 1, 20);
+    final floor = DateTime(2026, 1, 1, 23);
+    final lateOff = DateTime(2026, 1, 2, 2);
+    final wake = DateTime(2026, 1, 2, 7);
+
+    for (final sustainedUse in [true, false]) {
+      test('starts at 02:00 with sustained use: $sustainedUse', () {
+        final log = ErrorLog.instance;
+        final previousLines = log.lines.length;
+        final action = DateTime(2026, 1, 2, 1, 59);
+        final firstUse = DateTime(2026, 1, 1, 23, 30);
+        final window = findSleepWindow([
+          _off(earlyOff),
+          if (sustainedUse) _on(firstUse),
+          ScreenEvent(type: ScreenEventType.userInteraction, timestamp: action),
+          _off(lateOff),
+          _on(wake),
+        ], preferredWindow: preference)!;
+
+        expect(window.start, lateOff);
+        expect(window.end, wake);
+        expect(window.segments.single.start, lateOff);
+        final evidence = sustainedUse ? firstUse : action;
+        final reason = sustainedUse ? 'awake_stretch_split' : 'screen_off_after_usage';
+        expect(log.lines.skip(previousLines), [
+          endsWith('evidence=${evidence.toIso8601String()} reason=$reason'),
+        ]);
+      });
+    }
+
+    test('trims to 23:00 once without activity inside the gap', () {
+      final log = ErrorLog.instance;
+      final previousLines = log.lines.length;
+      final window = findSleepWindow([
+        _off(earlyOff),
+        _on(wake),
+      ], preferredWindow: preference)!;
+
+      expect(window.start, floor);
+      expect(log.lines.skip(previousLines), [
+        endsWith('evidence=none reason=no_usage_after_floor'),
+      ]);
+    });
+
+    test('keeps the earlier valid gap when the late gap is too short', () {
+      final awake = DateTime(2026, 1, 2, 3, 30);
+      final lateStart = DateTime(2026, 1, 2, 4, 30);
+      final log = ErrorLog.instance;
+      final previousLines = log.lines.length;
+      final window = findSleepWindow([
+        _off(earlyOff),
+        _on(awake),
+        _off(lateStart),
+        _on(wake),
+      ], preferredWindow: preference)!;
+
+      expect(window.start, floor);
+      expect(window.end, awake);
+      expect(log.lines.skip(previousLines), [
+        endsWith('reason=late_start_below_minimum'),
+      ]);
+    });
+
+    test('keeps a gap that already starts after the floor', () {
+      final window = findSleepWindow([
+        _off(lateOff),
+        _on(wake),
+      ], preferredWindow: preference)!;
+
+      expect(window.start, lateOff);
+      expect(window.end, wake);
+      expect(window.segments.single.start, lateOff);
+    });
+  });
+
   group('findSleepWindow', () {
     final learnedBedtime = averageBedtime([
       DateTime(2025, 12, 29, 23, 1),

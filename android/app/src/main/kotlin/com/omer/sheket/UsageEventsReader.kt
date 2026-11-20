@@ -11,6 +11,7 @@ enum class ScreenEventType {
     SCREEN_NON_INTERACTIVE,
     KEYGUARD_SHOWN,
     KEYGUARD_HIDDEN,
+    USER_INTERACTION,
     DEVICE_SHUTDOWN,
 }
 
@@ -55,6 +56,7 @@ object UsageEventsReader {
                 UsageEvents.Event.SCREEN_NON_INTERACTIVE -> ScreenEventType.SCREEN_NON_INTERACTIVE
                 UsageEvents.Event.KEYGUARD_SHOWN -> ScreenEventType.KEYGUARD_SHOWN
                 UsageEvents.Event.KEYGUARD_HIDDEN -> ScreenEventType.KEYGUARD_HIDDEN
+                UsageEvents.Event.USER_INTERACTION -> ScreenEventType.USER_INTERACTION
                 else -> null
             } ?: continue
             result.add(ScreenEvent(type, event.timeStamp))

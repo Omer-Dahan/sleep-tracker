@@ -62,6 +62,7 @@ private fun rawSegments(events: List<ScreenEvent>): List<SleepWindow> {
             }
             ScreenEventType.DEVICE_SHUTDOWN,
             ScreenEventType.KEYGUARD_SHOWN,
+            ScreenEventType.USER_INTERACTION,
             ScreenEventType.KEYGUARD_HIDDEN -> Unit
         }
     }
