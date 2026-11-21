@@ -209,6 +209,22 @@ class AppStrings {
   static const settingsDiagnosticsSection = 'אבחון';
   static const settingsDiagnosticsHealthConnect = 'מצב גולמי של Health Connect';
   static const settingsDiagnosticsCheck = 'בדיקה';
+  static const settingsNapSection = 'תנומות';
+  static const settingsNapDefaultDuration = 'משך תנומה כברירת מחדל';
+  static const settingsNapEscalatingSound = 'צליל מתגבר';
+  static const settingsNapTestLabel = 'בדיקת ההתראה';
+  static const settingsNapTestAction = 'בדוק את ההתראה בעוד דקה';
+  static const settingsNapTestArmed = 'ההתראה תופעל בעוד דקה.';
+  static const settingsNapTestFullScreenDenied =
+      'ההתראה לא הופעלה כי אין הרשאה להתראה במסך מלא.';
+  static const settingsNapTestExactAlarmDenied =
+      'ההתראה לא הופעלה כי אין הרשאה לתזמון מדויק.';
+  static const settingsNapTestNotificationsDisabled =
+      'ההתראה לא הופעלה כי ההתראות כבויות במכשיר.';
+  static String settingsNapTestFailure(String reason) =>
+      'ההתראה לא הופעלה: $reason.';
+  static String settingsNapTestFullScreenAllowed(bool value) =>
+      'fullScreenAllowed: $value';
   static const settingsExportLog = 'ייצוא לוג';
   static const settingsExportLogShareText = 'לוג אבחון מהאפליקציה שקט';
   static const settingsExportLogFailed = 'ייצוא הלוג נכשל, נסו שוב';

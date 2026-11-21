@@ -12,6 +12,7 @@ import '../../core/appearance_preferences.dart';
 import '../../core/clock_alarm.dart';
 import '../../core/error_log.dart';
 import '../../core/health_writer.dart';
+import '../../core/nap_presets.dart';
 import '../../core/reminder_planner.dart';
 import '../../core/sensor_source.dart';
 import '../../core/sleep_window_preference.dart';
@@ -62,6 +63,7 @@ class SettingsScreen extends StatefulWidget {
     super.key,
     required this.usageSource,
     required this.nightRepository,
+    this.napRepository,
     required this.sensorSource,
     this.appearance,
     this.clockAlarm,
@@ -71,6 +73,10 @@ class SettingsScreen extends StatefulWidget {
 
   final UsageSource usageSource;
   final NightRepository nightRepository;
+
+  /// Null only in older call sites that haven't been updated yet; the CSV
+  /// export then just omits the naps block instead of crashing.
+  final NapRepository? napRepository;
   final SensorSource sensorSource;
   final AppearancePreferences? appearance;
   final ClockAlarm? clockAlarm;
@@ -115,6 +121,18 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   Map<Object?, Object?>? _healthDiagnostics;
   static const _diagnosticsChannel = MethodChannel('sheket/diagnostics');
 
+  static const _napTimerChannel = MethodChannel('sheket/nap_timer');
+  static const _napTestTimeout = Duration(seconds: 4);
+  static const _napDefaultMinutesKey = 'nap_default_minutes';
+  static const _napEscalatingSoundKey = 'nap_escalating_sound';
+  int _napDefaultMinutes = defaultNapPresets[1].minutes;
+  bool _napEscalatingSound = true;
+  bool _napTestBusy = false;
+  String? _napTestResultMessage;
+  bool? _napTestFullScreenAllowed;
+  Timer? _napTestWatchdog;
+  int _napTestAttempt = 0;
+
   @override
   void initState() {
     super.initState();
@@ -127,6 +145,100 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     _checkHealthWriteState();
     _loadAppVersion();
     _loadSensorCorroborationState();
+    _loadNapPreferences();
+  }
+
+  Future<void> _loadNapPreferences() async {
+    final prefs = await SharedPreferences.getInstance();
+    final minutes = prefs.getInt(_napDefaultMinutesKey);
+    final escalating = prefs.getBool(_napEscalatingSoundKey);
+    if (!mounted) return;
+    setState(() {
+      if (minutes != null && isValidNapPresetMinutes(minutes)) {
+        _napDefaultMinutes = minutes;
+      }
+      if (escalating != null) _napEscalatingSound = escalating;
+    });
+  }
+
+  Future<void> _pickNapDefaultMinutes() async {
+    final selected = await showTimeWheelSheet(
+      context,
+      title: AppStrings.settingsNapDefaultDuration,
+      initial: TimeOfDay(
+        hour: _napDefaultMinutes ~/ 60,
+        minute: _napDefaultMinutes % 60,
+      ),
+    );
+    if (!mounted || selected == null) return;
+    final minutes = (selected.hour * 60 + selected.minute).clamp(
+      napPresetMinMinutes,
+      napPresetMaxMinutes,
+    );
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_napDefaultMinutesKey, minutes);
+    if (mounted) setState(() => _napDefaultMinutes = minutes);
+  }
+
+  Future<void> _setNapEscalatingSound(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_napEscalatingSoundKey, value);
+    if (mounted) setState(() => _napEscalatingSound = value);
+  }
+
+  /// Arms the native diagnostic alarm (`showNapAlarmNow`, fires in ~60s)
+  /// and reports exactly one Hebrew sentence for the outcome. Guarded by
+  /// [_napTestAttempt] the same way [_setSensorCorroborationEnabled] is: a
+  /// watchdog settles the row if the native call never returns, and
+  /// whichever of the two (the call or the watchdog) resolves first is the
+  /// only one allowed to leave the row's busy state.
+  Future<void> _testNapAlarm() async {
+    if (_napTestBusy) return;
+    final attempt = ++_napTestAttempt;
+    setState(() {
+      _napTestBusy = true;
+      _napTestResultMessage = null;
+    });
+    _napTestWatchdog?.cancel();
+    _napTestWatchdog = Timer(_napTestTimeout, () {
+      if (!mounted || attempt != _napTestAttempt) return;
+      _napTestAttempt++;
+      setState(() {
+        _napTestBusy = false;
+        _napTestResultMessage = AppStrings.settingsNapTestFailure('timed out');
+      });
+    });
+    Map<Object?, Object?> result;
+    try {
+      result =
+          await _napTimerChannel
+              .invokeMapMethod<String, dynamic>('showNapAlarmNow')
+              .timeout(_napTestTimeout) ??
+          {};
+    } on TimeoutException {
+      result = {'reason': 'timeout'};
+    } on PlatformException catch (error) {
+      result = {'reason': error.code};
+    } on MissingPluginException {
+      result = {'reason': 'missing_plugin'};
+    }
+    _napTestWatchdog?.cancel();
+    if (!mounted || attempt != _napTestAttempt) return;
+    final armed = result['armed'] == true;
+    final reason = result['reason'] as String?;
+    final message = armed
+        ? AppStrings.settingsNapTestArmed
+        : switch (reason) {
+            'full_screen_denied' => AppStrings.settingsNapTestFullScreenDenied,
+            'exact_alarm_denied' => AppStrings.settingsNapTestExactAlarmDenied,
+            'notifications_disabled' => AppStrings.settingsNapTestNotificationsDisabled,
+            _ => AppStrings.settingsNapTestFailure(reason ?? 'unknown'),
+          };
+    setState(() {
+      _napTestBusy = false;
+      _napTestFullScreenAllowed = result['fullScreenAllowed'] as bool?;
+      _napTestResultMessage = message;
+    });
   }
 
   Future<void> _loadSensorCorroborationState() async {
@@ -268,6 +380,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _sensorCorroborationWatchdog?.cancel();
+    _napTestWatchdog?.cancel();
     super.dispose();
   }
 
@@ -647,14 +760,15 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     setState(() => _exporting = true);
     try {
       final nights = await widget.nightRepository.nightsSince(DateTime(2000));
-      if (nights.isEmpty) {
+      final naps = await widget.napRepository?.recentNaps(limit: 100000) ?? const [];
+      if (nights.isEmpty && naps.isEmpty) {
         messenger.showSnackBar(const SnackBar(content: Text(AppStrings.settingsExportEmpty)));
         return;
       }
 
       final dir = await getTemporaryDirectory();
       final file = File('${dir.path}/sheket_nights.csv');
-      await file.writeAsString(encodeNightsCsv(nights));
+      await file.writeAsString('${encodeNightsCsv(nights)}\n${encodeNapsCsv(naps)}');
       await Share.shareXFiles([XFile(file.path)], text: AppStrings.settingsExportShareText);
     } catch (_) {
       if (mounted) {
@@ -765,6 +879,51 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
         'לא ניתן לאשר את מצב השעון כרגע.',
       _ => 'אין שעון מתוזמן. לתזמון אוטומטי, פתח את שקט בין 20:00 ל-02:00.',
     };
+  }
+
+  String? _napTestSubtitle() {
+    final lines = [
+      ?_napTestResultMessage,
+      if (_napTestFullScreenAllowed case final allowed?)
+        AppStrings.settingsNapTestFullScreenAllowed(allowed),
+    ];
+    return lines.isEmpty ? null : lines.join('\n');
+  }
+
+  Widget _napSection() {
+    return _SettingsSection(
+      title: AppStrings.settingsNapSection,
+      children: [
+        _SettingsRow(
+          label: AppStrings.settingsNapDefaultDuration,
+          trailing: TextButton(
+            onPressed: _pickNapDefaultMinutes,
+            child: Text('$_napDefaultMinutes ${AppStrings.napMinutesLabel}'),
+          ),
+        ),
+        _SettingsRow(
+          label: AppStrings.settingsNapEscalatingSound,
+          trailing: thinSwitch(
+            context,
+            value: _napEscalatingSound,
+            onChanged: _setNapEscalatingSound,
+          ),
+        ),
+        _SettingsRow(
+          label: AppStrings.settingsNapTestLabel,
+          subtitle: _napTestSubtitle(),
+          actionLabel: AppStrings.settingsNapTestAction,
+          onAction: _napTestBusy ? null : _testNapAlarm,
+          trailing: _napTestBusy
+              ? const SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : null,
+        ),
+      ],
+    );
   }
 
   Widget _appearanceSection(AppearancePreferences appearance) {
@@ -923,6 +1082,8 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
                 ),
               ],
             ),
+            const SizedBox(height: AppSpacing.xxl),
+            _napSection(),
             const SizedBox(height: AppSpacing.xxl),
             _SettingsSection(
               title: AppStrings.settingsDataSection,

@@ -1,3 +1,4 @@
+import '../core/nap.dart';
 import 'night_repository.dart';
 
 String encodeNightsCsv(List<Night> nights) {
@@ -29,6 +30,24 @@ String encodeNightsCsv(List<Night> nights) {
       buffer.write(',,');
     }
     buffer.writeln();
+  }
+  return buffer.toString();
+}
+
+/// Naps are never merged into [encodeNightsCsv]'s rows: they get their own
+/// Hebrew-titled block with technical (snake_case) column names, so a
+/// spreadsheet opened with both never mixes a nap's duration into a night's.
+String encodeNapsCsv(List<Nap> naps) {
+  final buffer = StringBuffer('תנומות\n');
+  buffer.writeln('nap_date,nap_start,nap_minutes,nap_status');
+  final ordered = [...naps]..sort((a, b) => a.startUtc.compareTo(b.startUtc));
+  for (final nap in ordered) {
+    final start = nap.startUtc.toLocal();
+    final date =
+        '${start.year}-${_twoDigits(start.month)}-${_twoDigits(start.day)}';
+    buffer.writeln(
+      '$date,${_clockLabel(start)},${nap.duration.inMinutes},${nap.status.name}',
+    );
   }
   return buffer.toString();
 }

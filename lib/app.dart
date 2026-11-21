@@ -375,6 +375,7 @@ class _NavShellState extends State<_NavShell>
       SettingsScreen(
         usageSource: widget.usageSource,
         nightRepository: widget.nightRepository,
+        napRepository: widget.napRepository,
         sensorSource: widget.sensorSource,
         appearance: widget.appearance,
         clockAlarm: widget.clockAlarm,
