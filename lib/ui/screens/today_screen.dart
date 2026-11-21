@@ -107,6 +107,7 @@ class _TodayScreenState extends State<TodayScreen> {
                     repository: widget.repository,
                     usageSource: widget.usageSource,
                     onRescanned: _load,
+                    todayNap: _todayNap,
                   )
                 : _TodayContent(
                     night: _night!,
@@ -121,11 +122,17 @@ class _TodayScreenState extends State<TodayScreen> {
 }
 
 class _EmptyState extends StatefulWidget {
-  const _EmptyState({required this.repository, required this.usageSource, required this.onRescanned});
+  const _EmptyState({
+    required this.repository,
+    required this.usageSource,
+    required this.onRescanned,
+    required this.todayNap,
+  });
 
   final NightRepository repository;
   final UsageSource usageSource;
   final VoidCallback onRescanned;
+  final Nap? todayNap;
 
   @override
   State<_EmptyState> createState() => _EmptyStateState();
@@ -204,6 +211,14 @@ class _EmptyStateState extends State<_EmptyState> {
               style: textTheme.bodySmall?.copyWith(color: muted),
               textAlign: TextAlign.center,
             ),
+            if (widget.todayNap != null) ...[
+              const SizedBox(height: AppSpacing.lg),
+              Text(
+                AppStrings.todayNapToday(widget.todayNap!.duration.inMinutes),
+                style: textTheme.bodyMedium?.copyWith(color: muted),
+                textAlign: TextAlign.center,
+              ),
+            ],
             const SizedBox(height: AppSpacing.lg),
             TextButton(
               onPressed: _scanning ? null : _rescan,

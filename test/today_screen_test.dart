@@ -103,6 +103,38 @@ void main() {
     expect(find.text(AppStrings.todayPlaceholder), findsOneWidget);
   });
 
+  testWidgets('shows a nap-today fact row in the empty state when a nap exists today', (tester) async {
+    final repository = InMemoryNightRepository();
+    final napRepository = InMemoryNapRepository();
+    final now = DateTime.now();
+    await napRepository.startNap(
+      start: now.subtract(const Duration(minutes: 20)),
+      plannedMinutes: 20,
+      ringAt: now,
+    );
+    final nap = await napRepository.runningNap();
+    await napRepository.completeNap(nap!.id!, now);
+
+    await tester.pumpWidget(_wrap(
+      TodayScreen(repository: repository, usageSource: FakeUsageSource(), napRepository: napRepository),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text(AppStrings.todayPlaceholder), findsOneWidget);
+    expect(find.text(AppStrings.todayNapToday(20)), findsOneWidget);
+  });
+
+  testWidgets('shows no nap-today row in the empty state when there is no nap today', (tester) async {
+    final repository = InMemoryNightRepository();
+    await tester.pumpWidget(_wrap(
+      TodayScreen(repository: repository, usageSource: FakeUsageSource(), napRepository: InMemoryNapRepository()),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text(AppStrings.todayPlaceholder), findsOneWidget);
+    expect(find.text(AppStrings.todayNapToday(20)), findsNothing);
+  });
+
   testWidgets('shows a nap-today fact row only when a nap exists today', (tester) async {
     final repository = await _seededRepository();
     final napRepository = InMemoryNapRepository();
