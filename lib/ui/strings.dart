@@ -11,7 +11,16 @@ class AppStrings {
   static String napWakeUntil(String time) => 'תישן עד $time';
   static const napStartButton = 'התחל תנומה';
   static const napEditRemindersButton = 'עריכת התזכורות';
-  static const napEditRemindersComingSoon = 'העריכה תיכנס בגרסה הבאה';
+  static const napAddReminder = 'הוסף תזכורת';
+  static const napDeleteReminder = 'מחיקה';
+  static const napEditMinutesTitle = 'עריכת זמן התנומה';
+  static const napEditNameTitle = 'עריכת שם התזכורת';
+  static const napNewReminderName = 'תזכורת חדשה';
+  static const napPresetMinutesInvalid =
+      'הזמן צריך להיות בין 5 ל-180 דקות, בכפולות של 5.';
+  static const napPresetNameInvalid = 'השם צריך להיות בין 1 ל-24 תווים.';
+  static const napPresetLastGuard = 'צריך להישאר לפחות תזכורת אחת.';
+  static const napDoneEditing = 'סגירה';
   static String napRunningSummary(String time, int minutes) =>
       'מתעורר ב-$time · תנומה של $minutes דקות';
   static const napAddFiveMinutes = '+ 5 דקות';

@@ -6,12 +6,12 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/error_log.dart';
 import '../../core/nap.dart';
+import '../../core/nap_presets.dart';
 import '../../data/night_repository.dart';
 import '../strings.dart';
 import '../theme/tokens.dart';
 
 const _napLastMinutesKey = 'nap_last_minutes';
-const _napPresets = [20, 30, 45, 90];
 
 /// Keeps every [Nap] in memory, for the seeded demo build and for tests
 /// that build [NapScreen] (or the whole app shell) without a real database.
@@ -112,7 +112,8 @@ class _NapScreenState extends State<NapScreen> {
   static const _timeout = Duration(seconds: 4);
 
   bool _loading = true;
-  int _minutes = _napPresets.first;
+  List<NapPreset> _presets = defaultNapPresets;
+  int _minutes = defaultNapPresets.first.minutes;
   Nap? _running;
   DateTime? _ringOverride;
   List<Nap> _recent = const [];
@@ -139,17 +140,41 @@ class _NapScreenState extends State<NapScreen> {
   Future<void> _load() async {
     final prefs = await SharedPreferences.getInstance();
     final saved = prefs.getInt(_napLastMinutesKey);
+    final presets = await NapPresetStore.load(prefs);
     await widget.repository.pendingNapThatDied(now: widget.now());
     final running = await widget.repository.runningNap();
     final recent = await widget.repository.recentNaps(limit: 5);
     if (!mounted) return;
     setState(() {
-      if (saved != null && _napPresets.contains(saved)) _minutes = saved;
+      _presets = presets;
+      _minutes = (saved != null && presets.any((p) => p.minutes == saved))
+          ? saved
+          : presets.first.minutes;
       _running = running;
       _recent = recent;
       _loading = false;
     });
     if (running != null) _startTicker();
+  }
+
+  Future<void> _editPresets() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    final updated = await showModalBottomSheet<List<NapPreset>>(
+      context: context,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      elevation: 0,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (context) => _EditPresetsSheet(prefs: prefs, initial: _presets),
+    );
+    if (updated == null || !mounted) return;
+    setState(() {
+      _presets = updated;
+      if (!updated.any((p) => p.minutes == _minutes)) {
+        _minutes = updated.first.minutes;
+      }
+    });
   }
 
   void _startTicker() {
@@ -348,12 +373,14 @@ class _NapScreenState extends State<NapScreen> {
                 )
               else
                 _IdleView(
+                  presets: _presets,
                   minutes: _minutes,
                   now: widget.now(),
                   busy: _busy,
                   armError: _armError,
                   onSelectPreset: _selectPreset,
                   onStart: _start,
+                  onEditPresets: _editPresets,
                 ),
               const SizedBox(height: AppSpacing.xxl),
               Divider(height: 1, thickness: 1, color: Theme.of(context).dividerColor),
@@ -371,20 +398,24 @@ class _NapScreenState extends State<NapScreen> {
 
 class _IdleView extends StatelessWidget {
   const _IdleView({
+    required this.presets,
     required this.minutes,
     required this.now,
     required this.busy,
     required this.armError,
     required this.onSelectPreset,
     required this.onStart,
+    required this.onEditPresets,
   });
 
+  final List<NapPreset> presets;
   final int minutes;
   final DateTime now;
   final bool busy;
   final String? armError;
   final ValueChanged<int> onSelectPreset;
   final VoidCallback onStart;
+  final VoidCallback onEditPresets;
 
   @override
   Widget build(BuildContext context) {
@@ -414,11 +445,11 @@ class _IdleView extends StatelessWidget {
           alignment: WrapAlignment.center,
           spacing: AppSpacing.sm,
           children: [
-            for (final preset in _napPresets)
+            for (final preset in presets)
               ChoiceChip(
-                label: Text('$preset'),
-                selected: minutes == preset,
-                onSelected: (_) => onSelectPreset(preset),
+                label: Text('${preset.minutes}'),
+                selected: minutes == preset.minutes,
+                onSelected: (_) => onSelectPreset(preset.minutes),
               ),
           ],
         ),
@@ -440,9 +471,7 @@ class _IdleView extends StatelessWidget {
         ),
         const SizedBox(height: AppSpacing.md),
         OutlinedButton(
-          onPressed: () => ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text(AppStrings.napEditRemindersComingSoon)),
-          ),
+          onPressed: onEditPresets,
           child: const Text(AppStrings.napEditRemindersButton),
         ),
       ],
@@ -575,3 +604,287 @@ String _relativeDay(DateTime local, DateTime nowLocal) {
 
 String _formatTime(DateTime local) =>
     '${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}';
+
+/// The "עריכת התזכורות" sheet: a row per preset with its name and minutes,
+/// a delete action per row, and a button to add a new preset. Every change
+/// is validated and persisted immediately, so the sheet never holds unsaved
+/// state the user could lose by dismissing it.
+class _EditPresetsSheet extends StatefulWidget {
+  const _EditPresetsSheet({required this.prefs, required this.initial});
+
+  final SharedPreferences prefs;
+  final List<NapPreset> initial;
+
+  @override
+  State<_EditPresetsSheet> createState() => _EditPresetsSheetState();
+}
+
+class _EditPresetsSheetState extends State<_EditPresetsSheet> {
+  late List<NapPreset> _presets = [...widget.initial];
+  String? _error;
+
+  Future<void> _persist() => NapPresetStore.save(widget.prefs, _presets);
+
+  void _reject(String message) => setState(() => _error = message);
+
+  Future<void> _editName(int index) async {
+    final controller = TextEditingController(text: _presets[index].name);
+    final name = await showDialog<String>(
+      context: context,
+      builder: (context) => Directionality(
+        textDirection: TextDirection.rtl,
+        child: AlertDialog(
+          title: const Text(AppStrings.napEditNameTitle),
+          content: TextField(
+            controller: controller,
+            maxLength: napPresetMaxNameLength,
+            autofocus: true,
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('ביטול'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(controller.text.trim()),
+              child: const Text('שמירה'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (name == null) return;
+    if (!isValidNapPresetName(name)) {
+      _reject(AppStrings.napPresetNameInvalid);
+      return;
+    }
+    setState(() {
+      _presets[index] = _presets[index].copyWith(name: name);
+      _error = null;
+    });
+    await _persist();
+  }
+
+  Future<void> _editMinutes(int index) async {
+    final minutes = await _showMinutesWheelSheet(context, initial: _presets[index].minutes);
+    if (minutes == null) return;
+    if (!isValidNapPresetMinutes(minutes)) {
+      _reject(AppStrings.napPresetMinutesInvalid);
+      return;
+    }
+    setState(() {
+      _presets[index] = _presets[index].copyWith(minutes: minutes);
+      _error = null;
+    });
+    await _persist();
+  }
+
+  Future<void> _delete(int index) async {
+    if (_presets.length <= 1) {
+      _reject(AppStrings.napPresetLastGuard);
+      return;
+    }
+    setState(() {
+      _presets.removeAt(index);
+      _error = null;
+    });
+    await _persist();
+  }
+
+  Future<void> _add() async {
+    setState(() {
+      _presets = [
+        ..._presets,
+        const NapPreset(name: AppStrings.napNewReminderName, minutes: 20),
+      ];
+      _error = null;
+    });
+    await _persist();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final muted = theme.colorScheme.onSurface.withValues(alpha: 0.6);
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(AppSpacing.xl, AppSpacing.xxl, AppSpacing.xl, AppSpacing.lg),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Semantics(
+                header: true,
+                child: Text(
+                  AppStrings.napEditRemindersButton,
+                  style: theme.textTheme.titleLarge?.copyWith(fontFamily: AppFonts.heading),
+                ),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              if (_error case final error?) ...[
+                Semantics(
+                  liveRegion: true,
+                  child: Text(error, style: TextStyle(color: theme.colorScheme.error)),
+                ),
+                const SizedBox(height: AppSpacing.sm),
+              ],
+              for (var i = 0; i < _presets.length; i++)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: InkWell(
+                          onTap: () => _editName(i),
+                          child: Text(_presets[i].name, style: theme.textTheme.bodyLarge),
+                        ),
+                      ),
+                      InkWell(
+                        onTap: () => _editMinutes(i),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+                          child: Text(
+                            '${_presets[i].minutes} ${AppStrings.napMinutesLabel}',
+                            style: TextStyle(color: muted),
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () => _delete(i),
+                        icon: const Icon(Icons.delete_outline),
+                        tooltip: AppStrings.napDeleteReminder,
+                      ),
+                    ],
+                  ),
+                ),
+              const SizedBox(height: AppSpacing.sm),
+              OutlinedButton(
+                onPressed: _add,
+                child: const Text(AppStrings.napAddReminder),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              FilledButton(
+                onPressed: () => Navigator.of(context).pop(_presets),
+                child: const Text(AppStrings.napDoneEditing),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+Future<int?> _showMinutesWheelSheet(BuildContext context, {required int initial}) {
+  final clamped = initial.clamp(napPresetMinMinutes, napPresetMaxMinutes);
+  final initialIndex = (clamped - napPresetMinMinutes) ~/ napPresetMinuteStep;
+  return showModalBottomSheet<int>(
+    context: context,
+    backgroundColor: Theme.of(context).colorScheme.surface,
+    elevation: 0,
+    useSafeArea: true,
+    isScrollControlled: true,
+    builder: (context) => _MinutesWheelSheet(initialIndex: initialIndex),
+  );
+}
+
+const _minutesWheelCount =
+    (napPresetMaxMinutes - napPresetMinMinutes) ~/ napPresetMinuteStep + 1;
+const _minutesWheelRowHeight = 48.0;
+
+/// A single-column wheel for picking a preset's minutes (5 to 180, step 5),
+/// built the same way as the hour/minute wheel in [showTimeWheelSheet].
+class _MinutesWheelSheet extends StatefulWidget {
+  const _MinutesWheelSheet({required this.initialIndex});
+
+  final int initialIndex;
+
+  @override
+  State<_MinutesWheelSheet> createState() => _MinutesWheelSheetState();
+}
+
+class _MinutesWheelSheetState extends State<_MinutesWheelSheet> {
+  late final _controller = FixedExtentScrollController(initialItem: widget.initialIndex);
+  late int _selected = widget.initialIndex;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return Directionality(
+      textDirection: TextDirection.rtl,
+      child: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(AppSpacing.xl, AppSpacing.xxl, AppSpacing.xl, AppSpacing.md),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Semantics(
+                header: true,
+                child: Text(
+                  AppStrings.napEditMinutesTitle,
+                  style: theme.textTheme.titleLarge?.copyWith(fontFamily: AppFonts.heading),
+                ),
+              ),
+              const SizedBox(height: AppSpacing.lg),
+              SizedBox(
+                width: 96,
+                height: _minutesWheelRowHeight * 3,
+                child: ListWheelScrollView.useDelegate(
+                  controller: _controller,
+                  itemExtent: _minutesWheelRowHeight,
+                  physics: const FixedExtentScrollPhysics(),
+                  onSelectedItemChanged: (index) => setState(() => _selected = index),
+                  childDelegate: ListWheelChildBuilderDelegate(
+                    childCount: _minutesWheelCount,
+                    builder: (context, index) {
+                      final minutes = napPresetMinMinutes + index * napPresetMinuteStep;
+                      final selected = index == _selected;
+                      return Center(
+                        child: Text(
+                          '$minutes',
+                          style: theme.textTheme.headlineSmall?.copyWith(
+                            fontFamily: AppFonts.body,
+                            fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                            color: selected
+                                ? colors.onSurface
+                                : colors.onSurface.withValues(alpha: 0.68),
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  TextButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('ביטול'),
+                  ),
+                  TextButton(
+                    onPressed: () => Navigator.pop(
+                      context,
+                      napPresetMinMinutes + _selected * napPresetMinuteStep,
+                    ),
+                    child: const Text('אישור'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

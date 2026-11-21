@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:sheket/core/nap_presets.dart';
 import 'package:sheket/ui/screens/nap_screen.dart';
 import 'package:sheket/ui/strings.dart';
 import 'package:sheket/ui/theme/app_theme.dart';
@@ -136,5 +137,142 @@ void main() {
 
     expect(await repository.runningNap(), isNull);
     expect(find.text(AppStrings.napStartButton), findsOneWidget);
+  });
+
+  testWidgets('the edit sheet lists the default named presets', (tester) async {
+    final now = DateTime(2026, 11, 21, 13, 0);
+    await tester.pumpWidget(
+      _wrap(NapScreen(repository: InMemoryNapRepository(), now: () => now)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text(AppStrings.napEditRemindersButton));
+    await tester.pumpAndSettle();
+
+    expect(find.text('תנומה קצרה'), findsOneWidget);
+    expect(find.text('תנומה'), findsOneWidget);
+    expect(find.text('תנומה ארוכה'), findsOneWidget);
+    expect(find.text('מחזור שלם'), findsOneWidget);
+  });
+
+  testWidgets('adding a preset adds a new named row that appears as a chip', (tester) async {
+    final now = DateTime(2026, 11, 21, 13, 0);
+    await tester.pumpWidget(
+      _wrap(NapScreen(repository: InMemoryNapRepository(), now: () => now)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text(AppStrings.napEditRemindersButton));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text(AppStrings.napAddReminder));
+    await tester.pumpAndSettle();
+
+    expect(find.text(AppStrings.napNewReminderName), findsOneWidget);
+
+    await tester.tap(find.text(AppStrings.napDoneEditing));
+    await tester.pumpAndSettle();
+
+    expect(find.widgetWithText(ChoiceChip, '20'), findsNWidgets(2));
+  });
+
+  testWidgets('editing a preset name persists and is reflected in the sheet', (tester) async {
+    final now = DateTime(2026, 11, 21, 13, 0);
+    await tester.pumpWidget(
+      _wrap(NapScreen(repository: InMemoryNapRepository(), now: () => now)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text(AppStrings.napEditRemindersButton));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('תנומה קצרה'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'תנומה חדשה');
+    await tester.tap(find.text('שמירה'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('תנומה חדשה'), findsOneWidget);
+    expect(find.text('תנומה קצרה'), findsNothing);
+
+    final prefs = await SharedPreferences.getInstance();
+    final stored = await NapPresetStore.load(prefs);
+    expect(stored.first.name, 'תנומה חדשה');
+  });
+
+  testWidgets('an empty name is rejected and the sheet stays open', (tester) async {
+    final now = DateTime(2026, 11, 21, 13, 0);
+    await tester.pumpWidget(
+      _wrap(NapScreen(repository: InMemoryNapRepository(), now: () => now)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text(AppStrings.napEditRemindersButton));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('תנומה קצרה'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '');
+    await tester.tap(find.text('שמירה'));
+    await tester.pumpAndSettle();
+
+    expect(find.text(AppStrings.napPresetNameInvalid), findsOneWidget);
+    expect(find.text(AppStrings.napAddReminder), findsOneWidget);
+  });
+
+  testWidgets('deleting a preset removes its row', (tester) async {
+    final now = DateTime(2026, 11, 21, 13, 0);
+    await tester.pumpWidget(
+      _wrap(NapScreen(repository: InMemoryNapRepository(), now: () => now)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text(AppStrings.napEditRemindersButton));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.delete_outline).first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('תנומה קצרה'), findsNothing);
+    final prefs = await SharedPreferences.getInstance();
+    final stored = await NapPresetStore.load(prefs);
+    expect(stored.length, 3);
+  });
+
+  testWidgets('deleting the last remaining preset is refused', (tester) async {
+    final now = DateTime(2026, 11, 21, 13, 0);
+    SharedPreferences.setMockInitialValues({
+      'nap_presets': '[{"name":"רק אחת","minutes":20}]',
+    });
+    await tester.pumpWidget(
+      _wrap(NapScreen(repository: InMemoryNapRepository(), now: () => now)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text(AppStrings.napEditRemindersButton));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byIcon(Icons.delete_outline));
+    await tester.pumpAndSettle();
+
+    expect(find.text(AppStrings.napPresetLastGuard), findsOneWidget);
+    expect(find.text('רק אחת'), findsOneWidget);
+  });
+
+  testWidgets('corrupt JSON in prefs falls back to the defaults instead of an empty sheet', (
+    tester,
+  ) async {
+    final now = DateTime(2026, 11, 21, 13, 0);
+    SharedPreferences.setMockInitialValues({'nap_presets': 'not valid json'});
+    await tester.pumpWidget(
+      _wrap(NapScreen(repository: InMemoryNapRepository(), now: () => now)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text(AppStrings.napEditRemindersButton));
+    await tester.pumpAndSettle();
+
+    expect(find.text('תנומה קצרה'), findsOneWidget);
+    expect(find.text('מחזור שלם'), findsOneWidget);
   });
 }
