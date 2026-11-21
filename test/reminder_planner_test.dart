@@ -109,7 +109,8 @@ void main() {
 
   test('an identical pending evening reminder is left in place', () async {
     final calls = _mockNotificationChannel();
-    final now = DateTime(2026, 11, 19, 11, 35);
+    final tomorrow = DateTime.now().add(const Duration(days: 1));
+    final now = DateTime(tomorrow.year, tomorrow.month, tomorrow.day, 11, 35);
     final repository = InMemoryNightRepository();
     final planner = await makePlanner(repository, now: now);
     await planner.scheduleEvening();
@@ -386,7 +387,8 @@ void main() {
     'the notification snooze action cancels and schedules 15 minutes later',
     () async {
       final calls = _mockNotificationChannel();
-      final now = DateTime(2026, 11, 20, 23);
+      final tomorrow = DateTime.now().add(const Duration(days: 1));
+      final now = DateTime(tomorrow.year, tomorrow.month, tomorrow.day, 23);
       final planner = await makePlanner(InMemoryNightRepository(), now: now);
       await planner.scheduleEvening();
       final schedule = calls.singleWhere(
