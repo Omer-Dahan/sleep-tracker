@@ -89,6 +89,11 @@ internal class NapAlarm(private val activity: MainActivity) {
             "time" to time.takeIf { active },
             "reason" to resolvedReason,
             "fullScreenAllowed" to fullScreenAllowed,
+            "ringUtc" to time.takeIf { it != 0L },
+            "dismissed" to prefs.getBoolean("dismissed", false),
+            "endedUtc" to prefs.getLong("endedUtc", 0).takeIf { it != 0L },
+            "snoozed" to prefs.getBoolean("snoozed", false),
+            "cancelled" to prefs.getBoolean("cancelled", false),
         )
     }
 
@@ -118,7 +123,7 @@ internal class NapAlarm(private val activity: MainActivity) {
             delivery.cancel()
             return state("exact_alarm_denied")
         }
-        prefs.edit().putLong("time", next).apply()
+        prefs.edit().clear().putLong("time", next).apply()
         Log.i(TAG, "arm: scheduled for $next ($label)")
         return state()
     }
@@ -129,7 +134,7 @@ internal class NapAlarm(private val activity: MainActivity) {
             it.cancel()
         }
         notifications.cancel(NAP_ID)
-        prefs.edit().clear().apply()
+        prefs.edit().clear().putBoolean("cancelled", true).apply()
         Log.i(TAG, "cancel: nap timer cancelled")
         return state()
     }
@@ -197,6 +202,7 @@ class NapAlarmActivity : Activity() {
     private var vibrator: Vibrator? = null
     private val handler = Handler(Looper.getMainLooper())
     private var rampStart = 0L
+    private val prefs by lazy { getSharedPreferences("nap_alarm", Context.MODE_PRIVATE) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -260,7 +266,7 @@ class NapAlarmActivity : Activity() {
                     cornerRadius = dp(14).toFloat()
                 },
             )
-            setOnClickListener { stopAndFinish() }
+            setOnClickListener { dismiss() }
         }
         val snoozeButton = Button(this).apply {
             text = "עוד 5 דקות"
@@ -273,7 +279,7 @@ class NapAlarmActivity : Activity() {
                     setColor(Color.TRANSPARENT)
                 },
             )
-            setOnClickListener { stopAndFinish() }
+            setOnClickListener { snooze() }
         }
 
         root.addView(clock)
@@ -320,6 +326,37 @@ class NapAlarmActivity : Activity() {
         val level = 0.3f + 0.7f * fraction
         player.setVolume(level, level)
         if (fraction < 1f) handler.postDelayed(::rampVolume, 200)
+    }
+
+    private fun dismiss() {
+        prefs.edit()
+            .putLong("endedUtc", System.currentTimeMillis())
+            .putBoolean("dismissed", true)
+            .remove("snoozed")
+            .apply()
+        Log.i(TAG, "dismiss: user acknowledged the end of the nap")
+        stopAndFinish()
+    }
+
+    private fun snooze() {
+        val next = System.currentTimeMillis() + 5 * 60_000L
+        val alarms = getSystemService(AlarmManager::class.java)
+        val delivery = napDelivery(this, PendingIntent.FLAG_UPDATE_CURRENT, intent.getStringExtra("label"), 5)
+        if (delivery != null) {
+            try {
+                alarms.setAlarmClock(AlarmManager.AlarmClockInfo(next, napScreen(this, 5)), delivery)
+            } catch (_: SecurityException) {
+                Log.e(TAG, "snooze: SecurityException scheduling alarm clock")
+            }
+        }
+        prefs.edit()
+            .putLong("time", next)
+            .putBoolean("snoozed", true)
+            .remove("dismissed")
+            .remove("endedUtc")
+            .apply()
+        Log.i(TAG, "snooze: rearmed for $next")
+        stopAndFinish()
     }
 
     private fun stopAndFinish() {

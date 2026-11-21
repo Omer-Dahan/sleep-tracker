@@ -58,6 +58,15 @@ class InMemoryNapRepository extends NapRepository {
   }
 
   @override
+  Future<Nap> updateRing(int id, DateTime ringAt) async {
+    final index = _naps.indexWhere((n) => n.id == id);
+    if (index < 0) throw StateError('Nap $id no longer exists');
+    final updated = _naps[index].copyWith(ringUtc: ringAt.toUtc());
+    _naps[index] = updated;
+    return updated;
+  }
+
+  @override
   Future<Nap?> runningNap() async {
     for (final nap in _naps.reversed) {
       if (nap.status == NapStatus.running) return nap;
@@ -143,7 +152,10 @@ class _NapScreenState extends State<NapScreen> {
     final saved = prefs.getInt(_napLastMinutesKey);
     final presets = await NapPresetStore.load(prefs);
     await widget.repository.pendingNapThatDied(now: widget.now());
-    final running = await widget.repository.runningNap();
+    var running = await widget.repository.runningNap();
+    if (running != null) {
+      running = await _reconcileWithNativeState(running);
+    }
     final recent = await widget.repository.recentNaps(limit: 5);
     if (!mounted) return;
     setState(() {
@@ -185,6 +197,39 @@ class _NapScreenState extends State<NapScreen> {
       if (!mounted) return;
       setState(() => _clockNow = widget.now());
     });
+  }
+
+  /// Catches up a `running` nap with what the ringing screen did natively
+  /// while the app was away: ended it, snoozed it, or had it cancelled.
+  Future<Nap?> _reconcileWithNativeState(Nap running) async {
+    final Map<String, dynamic> state;
+    try {
+      state = await _call('napTimerState');
+    } catch (_) {
+      return running;
+    }
+    final id = running.id;
+    if (id == null) return running;
+    if (state['cancelled'] == true) {
+      await widget.repository.cancelNap(id, widget.now());
+      return null;
+    }
+    final endedUtcMs = state['endedUtc'] as int?;
+    if (state['dismissed'] == true && endedUtcMs != null) {
+      await widget.repository.completeNap(
+        id,
+        DateTime.fromMillisecondsSinceEpoch(endedUtcMs, isUtc: true),
+      );
+      return null;
+    }
+    final ringUtcMs = state['ringUtc'] as int?;
+    if (state['snoozed'] == true && ringUtcMs != null) {
+      return widget.repository.updateRing(
+        id,
+        DateTime.fromMillisecondsSinceEpoch(ringUtcMs, isUtc: true),
+      );
+    }
+    return running;
   }
 
   Future<Map<String, dynamic>> _call(

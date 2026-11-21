@@ -40,12 +40,12 @@ class Nap {
 
   bool get wasCompleted => status == NapStatus.completed;
 
-  Nap copyWith({int? id, DateTime? endedUtc, NapStatus? status}) => Nap(
+  Nap copyWith({int? id, DateTime? ringUtc, DateTime? endedUtc, NapStatus? status}) => Nap(
     id: id ?? this.id,
     sleepDate: sleepDate,
     startUtc: startUtc,
     plannedMinutes: plannedMinutes,
-    ringUtc: ringUtc,
+    ringUtc: ringUtc ?? this.ringUtc,
     endedUtc: endedUtc ?? this.endedUtc,
     status: status ?? this.status,
     presetName: presetName,

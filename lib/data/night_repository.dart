@@ -1032,6 +1032,9 @@ abstract class NapRepository {
   /// Marks the nap with [id] `cancelled`, recording [endedAt].
   Future<Nap> cancelNap(int id, DateTime endedAt);
 
+  /// Updates the `running` nap with [id] to ring at [ringAt], after a snooze.
+  Future<Nap> updateRing(int id, DateTime ringAt);
+
   /// The `running` nap, if any.
   Future<Nap?> runningNap();
 
@@ -1102,6 +1105,19 @@ class SqfliteNapRepository extends NapRepository {
         final rows = await db.query('naps', where: 'id = ?', whereArgs: [id]);
         return Nap.fromRow(rows.single);
       });
+
+  @override
+  Future<Nap> updateRing(int id, DateTime ringAt) => _run('updateRing', (db) async {
+    final updated = await db.update(
+      'naps',
+      {'ring_utc': ringAt.toUtc().millisecondsSinceEpoch},
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+    if (updated == 0) throw StateError('Nap $id no longer exists');
+    final rows = await db.query('naps', where: 'id = ?', whereArgs: [id]);
+    return Nap.fromRow(rows.single);
+  });
 
   @override
   Future<Nap?> runningNap() async {

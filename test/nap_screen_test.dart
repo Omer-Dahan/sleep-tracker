@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:sheket/core/nap.dart';
 import 'package:sheket/core/nap_alarm_channel.dart';
 import 'package:sheket/core/nap_presets.dart';
 import 'package:sheket/ui/screens/nap_screen.dart';
@@ -212,6 +213,110 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(await repository.runningNap(), isNull);
+    expect(find.text(AppStrings.napStartButton), findsOneWidget);
+  });
+
+  testWidgets('an ended state closes the row with the reported time', (tester) async {
+    final now = DateTime(2026, 11, 21, 13, 0);
+    final endedAt = DateTime.utc(2026, 11, 21, 13, 21, 30);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      _channel,
+      (call) async => switch (call.method) {
+        'armNapTimer' => {'armed': true},
+        'napTimerState' => {
+            'dismissed': true,
+            'endedUtc': endedAt.millisecondsSinceEpoch,
+          },
+        _ => {},
+      },
+    );
+    final repository = InMemoryNapRepository();
+    final started = await repository.startNap(
+      start: now,
+      plannedMinutes: 20,
+      ringAt: now.add(const Duration(minutes: 20)),
+    );
+    await tester.pumpWidget(_wrap(NapScreen(repository: repository, now: () => now)));
+    await tester.pumpAndSettle();
+
+    final nap = (await repository.recentNaps(limit: 1)).single;
+    expect(nap.id, started.id);
+    expect(nap.status, NapStatus.completed);
+    expect(nap.endedUtc, endedAt);
+    expect(find.text(AppStrings.napStartButton), findsOneWidget);
+  });
+
+  testWidgets('a snoozed state keeps it running with the new ring time', (tester) async {
+    final now = DateTime(2026, 11, 21, 13, 0);
+    final newRing = now.toUtc().add(const Duration(minutes: 25));
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      _channel,
+      (call) async => switch (call.method) {
+        'armNapTimer' => {'armed': true},
+        'napTimerState' => {
+            'snoozed': true,
+            'ringUtc': newRing.millisecondsSinceEpoch,
+          },
+        _ => {},
+      },
+    );
+    final repository = InMemoryNapRepository();
+    final started = await repository.startNap(
+      start: now,
+      plannedMinutes: 20,
+      ringAt: now.add(const Duration(minutes: 20)),
+    );
+    await tester.pumpWidget(_wrap(NapScreen(repository: repository, now: () => now)));
+    await tester.pumpAndSettle();
+
+    final running = await repository.runningNap();
+    expect(running, isNotNull);
+    expect(running!.id, started.id);
+    expect(running.ringUtc, newRing);
+    expect(find.text(AppStrings.napCancelButton), findsOneWidget);
+  });
+
+  testWidgets('a cancelled state marks it cancelled', (tester) async {
+    final now = DateTime(2026, 11, 21, 13, 0);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      _channel,
+      (call) async => switch (call.method) {
+        'armNapTimer' => {'armed': true},
+        'napTimerState' => {'cancelled': true},
+        _ => {},
+      },
+    );
+    final repository = InMemoryNapRepository();
+    final started = await repository.startNap(
+      start: now,
+      plannedMinutes: 20,
+      ringAt: now.add(const Duration(minutes: 20)),
+    );
+    await tester.pumpWidget(_wrap(NapScreen(repository: repository, now: () => now)));
+    await tester.pumpAndSettle();
+
+    final nap = (await repository.recentNaps(limit: 1)).single;
+    expect(nap.id, started.id);
+    expect(nap.status, NapStatus.cancelled);
+    expect(find.text(AppStrings.napStartButton), findsOneWidget);
+  });
+
+  testWidgets('a stale row with no marker still closes at the ring time', (tester) async {
+    final now = DateTime(2026, 11, 21, 13, 0);
+    final start = now.subtract(const Duration(hours: 2));
+    final ringAt = start.add(const Duration(minutes: 20));
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      _channel,
+      (call) async => call.method == 'napTimerState' ? {} : {'armed': true},
+    );
+    final repository = InMemoryNapRepository();
+    await repository.startNap(start: start, plannedMinutes: 20, ringAt: ringAt);
+    await tester.pumpWidget(_wrap(NapScreen(repository: repository, now: () => now)));
+    await tester.pumpAndSettle();
+
+    final nap = (await repository.recentNaps(limit: 1)).single;
+    expect(nap.status, NapStatus.completed);
+    expect(nap.endedUtc, ringAt.toUtc());
     expect(find.text(AppStrings.napStartButton), findsOneWidget);
   });
 
