@@ -367,9 +367,10 @@ class _NavShellState extends State<_NavShell>
       TodayScreen(
         repository: widget.nightRepository,
         usageSource: widget.usageSource,
+        napRepository: widget.napRepository,
         onOpenSettings: () => _selectTab(3),
       ),
-      ChartsScreen(repository: widget.nightRepository),
+      ChartsScreen(repository: widget.nightRepository, napRepository: widget.napRepository),
       NapScreen(repository: widget.napRepository, now: widget.now),
       SettingsScreen(
         usageSource: widget.usageSource,

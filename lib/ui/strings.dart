@@ -54,6 +54,7 @@ class AppStrings {
   static const todayAwakenings = 'יקיצות';
   static const todayLastNightTitle = 'הלילה האחרון';
   static const todayDragHint = 'גרור את הקצוות כדי לתקן';
+  static String todayNapToday(int minutes) => 'תנומה היום · $minutes דק׳';
   static const nightSaveMissing = 'לא ניתן לשמור את התיקון כי הלילה כבר לא קיים.';
   static const nightSaveDatabase =
       'לא ניתן לשמור את התיקון עקב תקלה באחסון המקומי. אפשר לנסות שוב.';
@@ -143,6 +144,7 @@ class AppStrings {
   static const chartsPerNight = 'משך שינה לפי לילה';
   static const chartsBedtimeVsDuration = 'שעת שכיבה מול משך שינה';
   static const chartsBedtimeCaption = 'כל נקודה מייצגת לילה אחד. הקו המקווקו מציג את שעת השכיבה הממוצעת.';
+  static const chartsNapLegend = 'תנומה';
 
   static const settingsTitle = 'הגדרות';
   static const settingsPlaceholder = 'אין הגדרות עדיין';

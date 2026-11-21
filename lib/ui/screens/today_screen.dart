@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import '../../app.dart';
 import '../../core/error_log.dart';
 import '../../core/health_card_selection.dart';
+import '../../core/nap.dart';
 import '../../core/scan_clock.dart';
 import '../../core/usage_source.dart';
 import '../../data/demo_seed.dart';
@@ -15,13 +16,21 @@ import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import '../widgets/health_cards_section.dart';
 import '../widgets/press_scale.dart';
+import 'nap_screen.dart';
 import 'timeline_layout.dart';
 
 class TodayScreen extends StatefulWidget {
-  const TodayScreen({super.key, required this.repository, required this.usageSource, this.onOpenSettings});
+  const TodayScreen({
+    super.key,
+    required this.repository,
+    required this.usageSource,
+    this.napRepository,
+    this.onOpenSettings,
+  });
 
   final NightRepository repository;
   final UsageSource usageSource;
+  final NapRepository? napRepository;
   final VoidCallback? onOpenSettings;
 
   @override
@@ -29,10 +38,13 @@ class TodayScreen extends StatefulWidget {
 }
 
 class _TodayScreenState extends State<TodayScreen> {
+  late final NapRepository _napRepository = widget.napRepository ?? InMemoryNapRepository();
+
   Night? _night;
   List<({DateTime day, Night? night})> _week = const [];
   int _loadVersion = 0;
   List<NightSegment> _segments = const [];
+  Nap? _todayNap;
   bool _loading = true;
 
   @override
@@ -72,11 +84,13 @@ class _TodayScreenState extends State<TodayScreen> {
       'count=${week.where((entry) => entry.night != null).length} latest_id=${night?.id}',
     );
     final segments = night?.id != null ? await repository.segmentsForNight(night!.id!) : const <NightSegment>[];
+    final todayNaps = await _napRepository.napsOn(DateTime.now());
     if (mounted && version == _loadVersion) {
       setState(() {
         _night = night;
         _week = week;
         _segments = segments;
+        _todayNap = todayNaps.isEmpty ? null : todayNaps.last;
         _loading = false;
       });
     }
@@ -99,6 +113,7 @@ class _TodayScreenState extends State<TodayScreen> {
                     week: _week,
                     segments: _segments,
                     repository: widget.repository,
+                    todayNap: _todayNap,
                   ),
       ),
     );
@@ -365,12 +380,14 @@ class _TodayContent extends StatefulWidget {
     required this.week,
     required this.segments,
     required this.repository,
+    required this.todayNap,
   });
 
   final Night night;
   final List<({DateTime day, Night? night})> week;
   final List<NightSegment> segments;
   final NightRepository repository;
+  final Nap? todayNap;
 
   @override
   State<_TodayContent> createState() => _TodayContentState();
@@ -532,6 +549,13 @@ class _TodayContentState extends State<_TodayContent> with SingleTickerProviderS
           const SizedBox(height: AppSpacing.xl),
           Divider(height: 1, thickness: 1, color: hairline),
           const SizedBox(height: AppSpacing.lg),
+          if (widget.todayNap != null) ...[
+            Text(
+              AppStrings.todayNapToday(widget.todayNap!.duration.inMinutes),
+              style: TextStyle(fontFamily: AppFonts.body, fontSize: 15, color: muted),
+            ),
+            const SizedBox(height: AppSpacing.lg),
+          ],
           AnimatedBuilder(
             animation: _controller,
             builder: (context, child) {

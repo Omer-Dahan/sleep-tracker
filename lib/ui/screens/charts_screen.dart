@@ -2,24 +2,30 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../app.dart';
+import '../../core/nap.dart';
 import '../../data/night_repository.dart';
 import '../strings.dart';
 import '../theme/motion.dart';
 import '../theme/tokens.dart';
+import 'nap_screen.dart';
 
 enum _Range { week, month }
 
 class ChartsScreen extends StatefulWidget {
-  const ChartsScreen({super.key, required this.repository});
+  const ChartsScreen({super.key, required this.repository, this.napRepository});
 
   final NightRepository repository;
+  final NapRepository? napRepository;
 
   @override
   State<ChartsScreen> createState() => _ChartsScreenState();
 }
 
 class _ChartsScreenState extends State<ChartsScreen> {
+  late final NapRepository _napRepository = widget.napRepository ?? InMemoryNapRepository();
+
   List<Night> _nights = const [];
+  List<Nap> _naps = const [];
   bool _loading = true;
   _Range _range = _Range.week;
 
@@ -32,9 +38,11 @@ class _ChartsScreenState extends State<ChartsScreen> {
   Future<void> _load() async {
     final since = DateTime.now().subtract(const Duration(days: 29));
     final nights = await widget.repository.nightsSince(DateTime(since.year, since.month, since.day));
+    final naps = await _napRepository.recentNaps(limit: 400);
     if (mounted) {
       setState(() {
         _nights = nights;
+        _naps = naps;
         _loading = false;
       });
     }
@@ -48,6 +56,13 @@ class _ChartsScreenState extends State<ChartsScreen> {
       ..sort((a, b) => a.startUtc.compareTo(b.startUtc));
   }
 
+  List<Nap> get _visibleNaps {
+    final days = _range == _Range.week ? 6 : 29;
+    final cutoff = DateTime.now().subtract(Duration(days: days));
+    final cutoffDate = DateTime(cutoff.year, cutoff.month, cutoff.day);
+    return _naps.where((n) => !n.startUtc.toLocal().isBefore(cutoffDate)).toList();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -59,6 +74,7 @@ class _ChartsScreenState extends State<ChartsScreen> {
                 ? const _EmptyState()
                 : _ChartsContent(
                     nights: _visibleNights,
+                    naps: _visibleNaps,
                     range: _range,
                     repository: widget.repository,
                     onRangeChanged: (range) => setState(() => _range = range),
@@ -95,15 +111,53 @@ class _EmptyState extends StatelessWidget {
   }
 }
 
+/// The short terracotta bar's height (in logical px, between [minHeight] and
+/// [maxHeight]) for a nap lasting [minutes], scaled linearly up to
+/// [capMinutes] so a long nap doesn't dwarf the chart it sits under.
+double napBarHeightFor(int minutes, {double minHeight = 2.0, double maxHeight = 6.0, double capMinutes = 90.0}) {
+  final clamped = minutes.clamp(0, capMinutes.round()).toDouble();
+  return minHeight + (maxHeight - minHeight) * (clamped / capMinutes);
+}
+
+/// The paint alpha for a nap bar: full for a completed (or running) nap,
+/// dimmed for one that was cancelled before it rang.
+double napOpacityFor(NapStatus status) => status == NapStatus.cancelled ? 0.45 : 1.0;
+
+/// [local]'s position on the shared bedtime/nap hour axis: hours after
+/// 18:00, wrapping past midnight, so a time between 18:00 and 08:00 the next
+/// day maps to 0..14. Shared by the bedtime-vs-duration scatter chart and by
+/// nap markers on that same axis.
+double hourOfEveningFor(DateTime local) => (local.hour - 18) % 24 + local.minute / 60;
+
+class _NapLegendItem extends StatelessWidget {
+  const _NapLegendItem();
+
+  @override
+  Widget build(BuildContext context) {
+    final color = Theme.of(context).colorScheme.primary;
+    final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(width: 10, height: 10, decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(2))),
+        const SizedBox(width: AppSpacing.xs),
+        Text(AppStrings.chartsNapLegend, style: Theme.of(context).textTheme.bodySmall?.copyWith(color: muted)),
+      ],
+    );
+  }
+}
+
 class _ChartsContent extends StatelessWidget {
   const _ChartsContent({
     required this.nights,
+    required this.naps,
     required this.range,
     required this.repository,
     required this.onRangeChanged,
   });
 
   final List<Night> nights;
+  final List<Nap> naps;
   final _Range range;
   final NightRepository repository;
   final ValueChanged<_Range> onRangeChanged;
@@ -189,9 +243,14 @@ class _ChartsContent extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(AppStrings.chartsPerNight, style: Theme.of(context).textTheme.titleMedium),
+                  Row(
+                    children: [
+                      Expanded(child: Text(AppStrings.chartsPerNight, style: Theme.of(context).textTheme.titleMedium)),
+                      if (naps.isNotEmpty) const _NapLegendItem(),
+                    ],
+                  ),
                   const SizedBox(height: AppSpacing.sm),
-                  Expanded(child: _DurationBarChart(nights: nights, range: range, repository: repository)),
+                  Expanded(child: _DurationBarChart(nights: nights, naps: naps, range: range, repository: repository)),
                 ],
               ),
             ),
@@ -203,7 +262,7 @@ class _ChartsContent extends StatelessWidget {
                 children: [
                   Text(AppStrings.chartsBedtimeVsDuration, style: Theme.of(context).textTheme.titleMedium),
                   const SizedBox(height: AppSpacing.sm),
-                  Expanded(child: _BedtimeDurationChart(nights: nights)),
+                  Expanded(child: _BedtimeDurationChart(nights: nights, naps: naps)),
                 ],
               ),
             ),
@@ -215,9 +274,10 @@ class _ChartsContent extends StatelessWidget {
 }
 
 class _DurationBarChart extends StatefulWidget {
-  const _DurationBarChart({required this.nights, required this.range, required this.repository});
+  const _DurationBarChart({required this.nights, required this.naps, required this.range, required this.repository});
 
   final List<Night> nights;
+  final List<Nap> naps;
   final _Range range;
   final NightRepository repository;
 
@@ -310,6 +370,16 @@ class _DurationBarChartState extends State<_DurationBarChart> with SingleTickerP
     }).toList();
     final hoursByDay = nightsByDay.map((n) => n != null ? n.duration.inMinutes / 60 : null).toList();
 
+    final napsByDay = dates.map((day) {
+      Nap? longest;
+      for (final nap in widget.naps) {
+        final start = nap.startUtc.toLocal();
+        if (start.year != day.year || start.month != day.month || start.day != day.day) continue;
+        if (longest == null || nap.duration > longest.duration) longest = nap;
+      }
+      return longest;
+    }).toList();
+
     final maxHours = hoursByDay.whereType<double>().fold<double>(1, (max, h) => h > max ? h : max);
     final reduced = reduceMotion(context);
 
@@ -341,6 +411,7 @@ class _DurationBarChartState extends State<_DurationBarChart> with SingleTickerP
                     maxValue: maxHours,
                     barColor: barColor,
                     gridColor: gridColor,
+                    napsByDay: napsByDay,
                     progress: progress,
                     labelStyle:
                         Theme.of(context).textTheme.bodySmall?.copyWith(color: colorScheme.onSurface.withValues(alpha: 0.6)) ??
@@ -368,6 +439,7 @@ class _BarChartPainter extends CustomPainter {
     required this.labelStyle,
     required this.labelFor,
     required this.progress,
+    required this.napsByDay,
   });
 
   final List<double?> values;
@@ -377,6 +449,13 @@ class _BarChartPainter extends CustomPainter {
   final TextStyle labelStyle;
   final String Function(int index) labelFor;
   final List<double> progress;
+  final List<Nap?> napsByDay;
+
+  static const _napBarMaxHeight = 6.0;
+  static const _napBarGap = 3.0;
+
+  static List<Object?> _napSignature(List<Nap?> naps) =>
+      naps.map((n) => n == null ? null : (n.id, n.status, n.duration)).toList();
 
   static String _formatHours(double hours) {
     final totalMinutes = (hours * 60).round();
@@ -391,8 +470,11 @@ class _BarChartPainter extends CustomPainter {
     const bottomLabelHeight = 16.0;
     const yAxisWidth = 28.0;
 
+    final hasNaps = napsByDay.any((n) => n != null);
+    final napBandHeight = hasNaps ? _napBarMaxHeight + _napBarGap : 0.0;
+
     final chartTop = valueLabelHeight;
-    final chartBottom = size.height - bottomLabelHeight;
+    final chartBottom = size.height - bottomLabelHeight - napBandHeight;
     final chartHeight = chartBottom - chartTop;
     final chartLeft = 0.0;
     final chartWidth = size.width - yAxisWidth;
@@ -449,7 +531,15 @@ class _BarChartPainter extends CustomPainter {
           textDirection: TextDirection.ltr,
           textAlign: TextAlign.center,
         )..layout(maxWidth: slotWidth);
-        painter.paint(canvas, Offset(slotCenter - painter.width / 2, chartBottom + 2));
+        painter.paint(canvas, Offset(slotCenter - painter.width / 2, chartBottom + napBandHeight + 2));
+      }
+
+      final nap = napsByDay[i];
+      if (nap != null) {
+        final height = napBarHeightFor(nap.duration.inMinutes);
+        final napPaint = Paint()..color = barColor.withValues(alpha: barColor.a * napOpacityFor(nap.status));
+        final napRect = Rect.fromLTWH(slotCenter - barWidth / 2, chartBottom + _napBarGap, barWidth, height);
+        canvas.drawRRect(RRect.fromRectAndRadius(napRect, const Radius.circular(2)), napPaint);
       }
     }
   }
@@ -460,14 +550,16 @@ class _BarChartPainter extends CustomPainter {
         oldDelegate.barColor != barColor ||
         oldDelegate.gridColor != gridColor ||
         !listEquals(oldDelegate.values, values) ||
-        !listEquals(oldDelegate.progress, progress);
+        !listEquals(oldDelegate.progress, progress) ||
+        !listEquals(_napSignature(oldDelegate.napsByDay), _napSignature(napsByDay));
   }
 }
 
 class _BedtimeDurationChart extends StatefulWidget {
-  const _BedtimeDurationChart({required this.nights});
+  const _BedtimeDurationChart({required this.nights, required this.naps});
 
   final List<Night> nights;
+  final List<Nap> naps;
 
   static const _lineDuration = Duration(milliseconds: 400);
   static const _dotDuration = Duration(milliseconds: 300);
@@ -547,10 +639,12 @@ class _BedtimeDurationChartState extends State<_BedtimeDurationChart> with Singl
 
     final points = widget.nights.map((n) {
       final bedtime = n.startUtc.toLocal();
-      // Hours after 18:00, wrapping past midnight, so a 20:00-08:00 range maps to 0-14.
-      final hourOfEvening = (bedtime.hour - 18) % 24 + bedtime.minute / 60;
-      return _ScatterPoint(x: hourOfEvening, y: n.duration.inMinutes / 60);
+      return _ScatterPoint(x: hourOfEveningFor(bedtime), y: n.duration.inMinutes / 60);
     }).toList();
+
+    final napPoints = widget.naps
+        .map((n) => _NapAxisPoint(x: hourOfEveningFor(n.startUtc.toLocal()), status: n.status))
+        .toList();
 
     final averageX = points.isEmpty ? null : points.fold<double>(0, (sum, p) => sum + p.x) / points.length;
     final labelStyle = Theme.of(context).textTheme.bodySmall?.copyWith(color: colorScheme.onSurface.withValues(alpha: 0.6)) ??
@@ -579,6 +673,8 @@ class _BedtimeDurationChartState extends State<_BedtimeDurationChart> with Singl
                         labelStyle: labelStyle,
                         dotProgress: dotProgress,
                         lineProgress: lineProgress,
+                        napPoints: napPoints,
+                        napColor: colorScheme.primary,
                       ),
                     ),
                   );
@@ -607,6 +703,19 @@ class _ScatterPoint {
   int get hashCode => Object.hash(x, y);
 }
 
+class _NapAxisPoint {
+  const _NapAxisPoint({required this.x, required this.status});
+
+  final double x;
+  final NapStatus status;
+
+  @override
+  bool operator ==(Object other) => other is _NapAxisPoint && other.x == x && other.status == status;
+
+  @override
+  int get hashCode => Object.hash(x, status);
+}
+
 class _ScatterChartPainter extends CustomPainter {
   _ScatterChartPainter({
     required this.points,
@@ -616,6 +725,8 @@ class _ScatterChartPainter extends CustomPainter {
     required this.labelStyle,
     required this.dotProgress,
     required this.lineProgress,
+    required this.napPoints,
+    required this.napColor,
   });
 
   final List<_ScatterPoint> points;
@@ -625,9 +736,14 @@ class _ScatterChartPainter extends CustomPainter {
   final TextStyle labelStyle;
   final List<double> dotProgress;
   final double lineProgress;
+  final List<_NapAxisPoint> napPoints;
+  final Color napColor;
 
   static const _maxX = 14.0; // 18:00 through 08:00 the next day.
   static const _minSpan = 4.0;
+  static const _napBarWidth = 4.0;
+  static const _napBarHeight = 4.0;
+  static const _napBarGap = 2.0;
 
   static String _formatHourOfEvening(double x) {
     final totalMinutes = ((18 + x) * 60).round() % (24 * 60);
@@ -639,8 +755,11 @@ class _ScatterChartPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     const topLabelHeight = 14.0;
-    const bottomLabelHeight = 18.0;
+    const baseBottomLabelHeight = 18.0;
     const yAxisWidth = 32.0;
+    final hasNaps = napPoints.isNotEmpty;
+    final napBandHeight = hasNaps ? _napBarGap + _napBarHeight : 0.0;
+    final bottomLabelHeight = baseBottomLabelHeight + napBandHeight;
     final chartTop = topLabelHeight;
     final chartHeight = size.height - bottomLabelHeight - chartTop;
     final chartLeft = 0.0;
@@ -718,8 +837,18 @@ class _ScatterChartPainter extends CustomPainter {
       canvas.drawCircle(Offset(dx, dy), 4 * scale, dotPaint);
     }
 
+    if (hasNaps) {
+      for (final nap in napPoints) {
+        final x = xFor(nap.x);
+        final napPaint = Paint()..color = napColor.withValues(alpha: napColor.a * napOpacityFor(nap.status));
+        final rect = Rect.fromLTWH(x - _napBarWidth / 2, chartTop + chartHeight + 2, _napBarWidth, _napBarHeight);
+        canvas.drawRRect(RRect.fromRectAndRadius(rect, const Radius.circular(1)), napPaint);
+      }
+    }
+
     final tickStep = domainWidth <= 6 ? 1.0 : (domainWidth <= 10 ? 2.0 : 4.0);
     var tickX = (domainMin / tickStep).ceil() * tickStep;
+    final tickLabelY = chartTop + chartHeight + 2 + napBandHeight;
     while (tickX <= domainMax + 0.001) {
       final x = xFor(tickX);
       final text = _formatHourOfEvening(tickX).substring(0, 5);
@@ -729,7 +858,7 @@ class _ScatterChartPainter extends CustomPainter {
       )..layout();
       painter.paint(
         canvas,
-        Offset((x - painter.width / 2).clamp(chartLeft, chartWidth - painter.width), chartTop + chartHeight + 2),
+        Offset((x - painter.width / 2).clamp(chartLeft, chartWidth - painter.width), tickLabelY),
       );
       tickX += tickStep;
     }
@@ -741,7 +870,9 @@ class _ScatterChartPainter extends CustomPainter {
         oldDelegate.dotColor != dotColor ||
         oldDelegate.gridColor != gridColor ||
         oldDelegate.lineProgress != lineProgress ||
+        oldDelegate.napColor != napColor ||
         !listEquals(oldDelegate.points, points) ||
-        !listEquals(oldDelegate.dotProgress, dotProgress);
+        !listEquals(oldDelegate.dotProgress, dotProgress) ||
+        !listEquals(oldDelegate.napPoints, napPoints);
   }
 }

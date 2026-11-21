@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sheket/core/models.dart';
 import 'package:sheket/core/usage_source.dart';
 import 'package:sheket/data/night_repository.dart';
+import 'package:sheket/ui/screens/nap_screen.dart';
 import 'package:sheket/ui/screens/night_screen.dart';
 import 'package:sheket/ui/screens/today_screen.dart';
 import 'package:sheket/ui/strings.dart';
@@ -100,6 +101,36 @@ void main() {
     await tester.pumpWidget(_wrap(TodayScreen(repository: repository, usageSource: FakeUsageSource())));
     await tester.pumpAndSettle();
     expect(find.text(AppStrings.todayPlaceholder), findsOneWidget);
+  });
+
+  testWidgets('shows a nap-today fact row only when a nap exists today', (tester) async {
+    final repository = await _seededRepository();
+    final napRepository = InMemoryNapRepository();
+    final now = DateTime.now();
+    await napRepository.startNap(
+      start: now.subtract(const Duration(minutes: 20)),
+      plannedMinutes: 20,
+      ringAt: now,
+    );
+    final nap = await napRepository.runningNap();
+    await napRepository.completeNap(nap!.id!, now);
+
+    await tester.pumpWidget(_wrap(
+      TodayScreen(repository: repository, usageSource: FakeUsageSource(), napRepository: napRepository),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text(AppStrings.todayNapToday(20)), findsOneWidget);
+  });
+
+  testWidgets('shows no nap-today row when there is no nap today', (tester) async {
+    final repository = await _seededRepository();
+    await tester.pumpWidget(_wrap(
+      TodayScreen(repository: repository, usageSource: FakeUsageSource(), napRepository: InMemoryNapRepository()),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.text(AppStrings.todayNapToday(20)), findsNothing);
   });
 
   testWidgets('renders seeded data with duration, summary line and week strip', (tester) async {
