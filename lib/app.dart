@@ -16,6 +16,7 @@ import 'core/usage_source.dart';
 import 'data/demo_seed.dart';
 import 'data/night_repository.dart';
 import 'ui/screens/charts_screen.dart';
+import 'ui/screens/nap_screen.dart';
 import 'ui/screens/night_screen.dart';
 import 'ui/screens/permission_screen.dart';
 import 'ui/screens/settings_screen.dart';
@@ -62,14 +63,17 @@ class SheketApp extends StatefulWidget {
     super.key,
     UsageSource? usageSource,
     NightRepository? nightRepository,
+    NapRepository? napRepository,
     SensorSource? sensorSource,
     this.now = DateTime.now,
   }) : usageSource = usageSource ?? PlatformUsageSource(),
        nightRepository = nightRepository ?? (kSeedDemo ? InMemoryNightRepository() : SqfliteNightRepository()),
+       napRepository = napRepository ?? (kSeedDemo ? InMemoryNapRepository() : SqfliteNapRepository()),
        sensorSource = sensorSource ?? PlatformSensorSource();
 
   final UsageSource usageSource;
   final NightRepository nightRepository;
+  final NapRepository napRepository;
   final SensorSource sensorSource;
   final DateTime Function() now;
 
@@ -187,6 +191,7 @@ class _SheketAppState extends State<SheketApp> with WidgetsBindingObserver {
           child: _NavShell(
             usageSource: widget.usageSource,
             nightRepository: widget.nightRepository,
+            napRepository: widget.napRepository,
             sensorSource: widget.sensorSource,
             appearance: _appearance,
             clockAlarm: _clockAlarm,
@@ -203,6 +208,7 @@ class _NavShell extends StatefulWidget {
   const _NavShell({
     required this.usageSource,
     required this.nightRepository,
+    required this.napRepository,
     required this.sensorSource,
     required this.appearance,
     required this.clockAlarm,
@@ -212,6 +218,7 @@ class _NavShell extends StatefulWidget {
 
   final UsageSource usageSource;
   final NightRepository nightRepository;
+  final NapRepository napRepository;
   final SensorSource sensorSource;
   final AppearancePreferences? appearance;
   final ClockAlarm clockAlarm;
@@ -360,9 +367,10 @@ class _NavShellState extends State<_NavShell>
       TodayScreen(
         repository: widget.nightRepository,
         usageSource: widget.usageSource,
-        onOpenSettings: () => _selectTab(2),
+        onOpenSettings: () => _selectTab(3),
       ),
       ChartsScreen(repository: widget.nightRepository),
+      NapScreen(repository: widget.napRepository, now: widget.now),
       SettingsScreen(
         usageSource: widget.usageSource,
         nightRepository: widget.nightRepository,
@@ -391,6 +399,7 @@ class _NavShellState extends State<_NavShell>
         destinations: const [
           NavigationDestination(icon: Icon(Icons.bedtime_outlined), selectedIcon: Icon(Icons.bedtime), label: AppStrings.navToday),
           NavigationDestination(icon: Icon(Icons.show_chart_outlined), selectedIcon: Icon(Icons.show_chart), label: AppStrings.navCharts),
+          NavigationDestination(icon: Icon(Icons.timer_outlined), selectedIcon: Icon(Icons.timer), label: AppStrings.navNaps),
           NavigationDestination(icon: Icon(Icons.settings_outlined), selectedIcon: Icon(Icons.settings), label: AppStrings.navSettings),
         ],
       ),

@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sheket/app.dart';
 import 'package:sheket/core/usage_source.dart';
 import 'package:sheket/data/night_repository.dart';
+import 'package:sheket/ui/screens/nap_screen.dart';
 import 'package:sheket/ui/screens/today_screen.dart';
 import 'package:sheket/ui/strings.dart';
 import 'package:sheket/ui/theme/app_theme.dart';
@@ -88,6 +89,7 @@ void main() {
     await tester.pumpWidget(SheketApp(
       usageSource: FakeUsageSource(),
       nightRepository: InMemoryNightRepository(),
+      napRepository: InMemoryNapRepository(),
     ));
     await tester.pumpAndSettle();
 

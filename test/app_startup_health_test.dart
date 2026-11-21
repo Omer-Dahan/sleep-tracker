@@ -9,6 +9,7 @@ import 'package:sheket/core/models.dart';
 import 'package:sheket/core/reminder_planner.dart';
 import 'package:sheket/core/usage_source.dart';
 import 'package:sheket/data/night_repository.dart';
+import 'package:sheket/ui/screens/nap_screen.dart';
 
 class _EmptyUsageSource extends FakeUsageSource {
   @override
@@ -48,6 +49,7 @@ void main() {
       await tester.pumpWidget(SheketApp(
         usageSource: FakeUsageSource(),
         nightRepository: repository,
+        napRepository: InMemoryNapRepository(),
       ));
       await tester.pumpAndSettle();
 
@@ -121,6 +123,7 @@ void main() {
         await tester.pumpWidget(SheketApp(
           usageSource: _EmptyUsageSource(),
           nightRepository: repository,
+          napRepository: InMemoryNapRepository(),
         ));
         await tester.pumpAndSettle();
 

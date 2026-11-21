@@ -12,6 +12,7 @@ import 'package:sheket/core/models.dart';
 import 'package:sheket/core/usage_source.dart';
 import 'package:sheket/data/demo_seed.dart';
 import 'package:sheket/data/night_repository.dart';
+import 'package:sheket/ui/screens/nap_screen.dart';
 import 'package:sheket/ui/strings.dart';
 
 /// Grants the usage permission but never surfaces events, so pumping
@@ -87,7 +88,7 @@ void main() {
     (tester) async {
       await _usePhoneSizeAndRealFonts(tester);
       final repository = await _seededRepository();
-      await tester.pumpWidget(SheketApp(usageSource: _NoEventsUsageSource(), nightRepository: repository));
+      await tester.pumpWidget(SheketApp(usageSource: _NoEventsUsageSource(), nightRepository: repository, napRepository: InMemoryNapRepository()));
 
       // Flush the permission gate, the app's own prepare step, and the
       // today screen's repository load, before the entrance animation
@@ -120,7 +121,7 @@ void main() {
     (tester) async {
       await _usePhoneSizeAndRealFonts(tester);
       final repository = await _seededRepository();
-      await tester.pumpWidget(SheketApp(usageSource: _NoEventsUsageSource(), nightRepository: repository));
+      await tester.pumpWidget(SheketApp(usageSource: _NoEventsUsageSource(), nightRepository: repository, napRepository: InMemoryNapRepository()));
       await tester.pumpAndSettle();
 
       await tester.tap(find.text(AppStrings.navCharts));
@@ -138,7 +139,7 @@ void main() {
     (tester) async {
       await _usePhoneSizeAndRealFonts(tester);
       final repository = await _seededRepository();
-      await tester.pumpWidget(SheketApp(usageSource: _NoEventsUsageSource(), nightRepository: repository));
+      await tester.pumpWidget(SheketApp(usageSource: _NoEventsUsageSource(), nightRepository: repository, napRepository: InMemoryNapRepository()));
       await tester.pumpAndSettle();
 
       final nightCard = find.byWidgetPredicate((widget) => widget is InkWell && widget.onTap != null).first;

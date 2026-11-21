@@ -4,7 +4,31 @@ class AppStrings {
 
   static const navToday = 'היום';
   static const navCharts = 'גרפים';
+  static const navNaps = 'תנומות';
   static const navSettings = 'הגדרות';
+
+  static const napMinutesLabel = 'דקות';
+  static String napWakeUntil(String time) => 'תישן עד $time';
+  static const napStartButton = 'התחל תנומה';
+  static const napEditRemindersButton = 'עריכת התזכורות';
+  static const napEditRemindersComingSoon = 'העריכה תיכנס בגרסה הבאה';
+  static String napRunningSummary(String time, int minutes) =>
+      'מתעורר ב-$time · תנומה של $minutes דקות';
+  static const napAddFiveMinutes = '+ 5 דקות';
+  static const napCancelButton = 'ביטול התנומה';
+  static const napCancelConfirmTitle = 'לבטל את התנומה?';
+  static const napCancelConfirmDismiss = 'חזרה';
+  static const napRecentTitle = 'תנומות אחרונות';
+  static const napStatusRunning = 'פעיל';
+  static const napStatusCompleted = 'הושלם';
+  static const napStatusCancelled = 'בוטל';
+  static const napRelativeToday = 'היום';
+  static const napRelativeYesterday = 'אתמול';
+  static const napArmFullScreenDenied =
+      'התנומה לא הופעלה כי אין הרשאה להתראה במסך מלא.';
+  static const napArmExactAlarmDenied =
+      'התנומה לא הופעלה כי אין הרשאה לתזמון מדויק.';
+  static const napArmUnavailable = 'לא ניתן להפעיל את התנומה כרגע.';
 
   static const todayTitle = 'היום';
   static const todayPlaceholder = 'אין עדיין נתוני שינה';
