@@ -320,6 +320,114 @@ void main() {
     expect(find.text(AppStrings.napStartButton), findsOneWidget);
   });
 
+  testWidgets('returning to resumed with a dismissed state closes the row and shows it', (
+    tester,
+  ) async {
+    final now = DateTime(2026, 11, 21, 13, 0);
+    final endedAt = DateTime.utc(2026, 11, 21, 13, 21, 30);
+    var dismissedOnNative = false;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      _channel,
+      (call) async => switch (call.method) {
+        'armNapTimer' => {'armed': true},
+        'napTimerState' => dismissedOnNative
+            ? {'dismissed': true, 'endedUtc': endedAt.millisecondsSinceEpoch}
+            : {},
+        _ => {},
+      },
+    );
+    final repository = InMemoryNapRepository();
+    final started = await repository.startNap(
+      start: now,
+      plannedMinutes: 20,
+      ringAt: now.add(const Duration(minutes: 20)),
+    );
+    await tester.pumpWidget(_wrap(NapScreen(repository: repository, now: () => now)));
+    await tester.pumpAndSettle();
+    expect(find.text(AppStrings.napCancelButton), findsOneWidget);
+
+    dismissedOnNative = true;
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+
+    final nap = (await repository.recentNaps(limit: 1)).single;
+    expect(nap.id, started.id);
+    expect(nap.status, NapStatus.completed);
+    expect(nap.endedUtc, endedAt);
+    expect(find.text(AppStrings.napStartButton), findsOneWidget);
+  });
+
+  testWidgets('reconciling an already-closed nap does nothing', (tester) async {
+    final now = DateTime(2026, 11, 21, 13, 0);
+    var callCount = 0;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      _channel,
+      (call) async {
+        if (call.method == 'napTimerState') callCount++;
+        return switch (call.method) {
+          'armNapTimer' => {'armed': true},
+          'napTimerState' => {'cancelled': true},
+          _ => {},
+        };
+      },
+    );
+    final repository = InMemoryNapRepository();
+    final started = await repository.startNap(
+      start: now,
+      plannedMinutes: 20,
+      ringAt: now.add(const Duration(minutes: 20)),
+    );
+    await repository.cancelNap(started.id!, now);
+    await tester.pumpWidget(_wrap(NapScreen(repository: repository, now: () => now)));
+    await tester.pumpAndSettle();
+
+    final before = (await repository.recentNaps(limit: 1)).single;
+
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+
+    final after = (await repository.recentNaps(limit: 1)).single;
+    expect(after.status, before.status);
+    expect(after.endedUtc, before.endedUtc);
+    expect(callCount, 0);
+    expect(find.text(AppStrings.napStartButton), findsOneWidget);
+  });
+
+  testWidgets('the countdown reaching zero shows the ringing state and stops at zero', (
+    tester,
+  ) async {
+    var now = DateTime(2026, 11, 21, 13, 0);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      _channel,
+      (call) async => switch (call.method) {
+        'armNapTimer' => {'armed': true},
+        'napTimerState' => {},
+        _ => {},
+      },
+    );
+    final repository = InMemoryNapRepository();
+    await tester.pumpWidget(_wrap(NapScreen(repository: repository, now: () => now)));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text(AppStrings.napStartButton));
+    await tester.pumpAndSettle();
+
+    now = now.add(const Duration(minutes: 20));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+
+    expect(find.text(AppStrings.napRingingMessage), findsOneWidget);
+    expect(find.text('00:00'), findsNothing);
+
+    now = now.add(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+
+    expect(find.text(AppStrings.napRingingMessage), findsOneWidget);
+  });
+
   testWidgets('the edit sheet lists the default named presets', (tester) async {
     final now = DateTime(2026, 11, 21, 13, 0);
     await tester.pumpWidget(

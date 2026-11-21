@@ -117,7 +117,7 @@ class NapScreen extends StatefulWidget {
   State<NapScreen> createState() => _NapScreenState();
 }
 
-class _NapScreenState extends State<NapScreen> {
+class _NapScreenState extends State<NapScreen> with WidgetsBindingObserver {
   static const _channel = MethodChannel(napAlarmChannelName);
   static const _timeout = Duration(seconds: 4);
 
@@ -130,21 +130,79 @@ class _NapScreenState extends State<NapScreen> {
   String? _armError;
   bool _busy = false;
   Timer? _ticker;
+  Timer? _ringingPoll;
   DateTime _clockNow = DateTime.now();
+  bool? _wasVisible;
 
   DateTime get _effectiveRing => _ringOverride ?? _running!.ringUtc;
+
+  bool get _ringing => _running != null && _isRingingAt(_clockNow);
+
+  bool _isRingingAt(DateTime now) {
+    final running = _running;
+    if (running == null) return false;
+    final ring = (_ringOverride ?? running.ringUtc).toLocal();
+    return !ring.isAfter(now.toLocal());
+  }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _clockNow = widget.now();
     _load();
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // TickerMode flips when the tab's Visibility(maintainState: true)
+    // ancestor shows this screen again, which app resume alone doesn't cover.
+    final visible = TickerMode.valuesOf(context).enabled;
+    if (visible && _wasVisible == false) _reconcileExternally();
+    _wasVisible = visible;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _reconcileExternally();
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _ticker?.cancel();
+    _ringingPoll?.cancel();
     super.dispose();
+  }
+
+  /// Catches up with whatever the ringing screen did while the app was
+  /// away: the running nap may already be closed, snoozed, or untouched.
+  Future<void> _reconcileExternally() async {
+    final running = _running;
+    if (running == null) return;
+    await widget.repository.pendingNapThatDied(now: widget.now());
+    final result = await _reconcileWithNativeState(running);
+    if (!mounted) return;
+    if (result == null) {
+      _ticker?.cancel();
+      _ticker = null;
+      _ringingPoll?.cancel();
+      _ringingPoll = null;
+      final recent = await widget.repository.recentNaps(limit: 5);
+      if (!mounted) return;
+      setState(() {
+        _running = null;
+        _ringOverride = null;
+        _recent = recent;
+      });
+      return;
+    }
+    setState(() {
+      _running = result;
+      _ringOverride = null;
+    });
+    _startTicker();
   }
 
   Future<void> _load() async {
@@ -192,11 +250,64 @@ class _NapScreenState extends State<NapScreen> {
 
   void _startTicker() {
     _ticker?.cancel();
+    _ticker = null;
+    _ringingPoll?.cancel();
+    _ringingPoll = null;
     _clockNow = widget.now();
+    if (_isRingingAt(_clockNow)) {
+      _enterRinging();
+      return;
+    }
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
-      setState(() => _clockNow = widget.now());
+      final now = widget.now();
+      setState(() => _clockNow = now);
+      if (_isRingingAt(now)) {
+        _ticker?.cancel();
+        _ticker = null;
+        _enterRinging();
+      }
     });
+  }
+
+  /// Entered once the countdown hits zero: shows the ringing state and
+  /// polls the native side every five seconds until it is resolved.
+  void _enterRinging() {
+    _ringingPoll?.cancel();
+    _pollRinging();
+    _ringingPoll = Timer.periodic(const Duration(seconds: 5), (_) => _pollRinging());
+  }
+
+  Future<void> _pollRinging() async {
+    final running = _running;
+    if (running == null) {
+      _ringingPoll?.cancel();
+      _ringingPoll = null;
+      return;
+    }
+    final result = await _reconcileWithNativeState(running);
+    if (!mounted) return;
+    if (result == null) {
+      _ringingPoll?.cancel();
+      _ringingPoll = null;
+      final recent = await widget.repository.recentNaps(limit: 5);
+      if (!mounted) return;
+      setState(() {
+        _running = null;
+        _ringOverride = null;
+        _recent = recent;
+      });
+      return;
+    }
+    if (result.ringUtc != running.ringUtc) {
+      _ringingPoll?.cancel();
+      _ringingPoll = null;
+      setState(() {
+        _running = result;
+        _ringOverride = null;
+      });
+      _startTicker();
+    }
   }
 
   /// Catches up a `running` nap with what the ringing screen did natively
@@ -210,6 +321,10 @@ class _NapScreenState extends State<NapScreen> {
     }
     final id = running.id;
     if (id == null) return running;
+    // Guards against double-closing a nap a previous reconcile already
+    // closed (e.g. the app-resume path and a ringing poll racing).
+    final stillRunning = await widget.repository.runningNap();
+    if (stillRunning == null || stillRunning.id != id) return stillRunning;
     if (state['cancelled'] == true) {
       await widget.repository.cancelNap(id, widget.now());
       return null;
@@ -388,6 +503,8 @@ class _NapScreenState extends State<NapScreen> {
     ErrorLog.instance.trace('nap.cancel', 'minutes=${running.plannedMinutes}');
     _ticker?.cancel();
     _ticker = null;
+    _ringingPoll?.cancel();
+    _ringingPoll = null;
     if (!mounted) return;
     setState(() {
       _running = null;
@@ -415,10 +532,12 @@ class _NapScreenState extends State<NapScreen> {
                   nap: running,
                   ringAt: _effectiveRing,
                   now: _clockNow,
+                  ringing: _ringing,
                   busy: _busy,
                   armError: _armError,
                   onAddFive: _addFiveMinutes,
                   onCancel: _confirmCancel,
+                  onTapRinging: _pollRinging,
                 )
               else
                 _IdleView(
@@ -533,19 +652,23 @@ class _RunningView extends StatelessWidget {
     required this.nap,
     required this.ringAt,
     required this.now,
+    required this.ringing,
     required this.busy,
     required this.armError,
     required this.onAddFive,
     required this.onCancel,
+    required this.onTapRinging,
   });
 
   final Nap nap;
   final DateTime ringAt;
   final DateTime now;
+  final bool ringing;
   final bool busy;
   final String? armError;
   final VoidCallback onAddFive;
   final VoidCallback onCancel;
+  final VoidCallback onTapRinging;
 
   @override
   Widget build(BuildContext context) {
@@ -557,14 +680,24 @@ class _RunningView extends StatelessWidget {
     final seconds = clamped.inSeconds.remainder(60);
     return Column(
       children: [
-        Text(
-          '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}',
-          textAlign: TextAlign.center,
-          style: textTheme.displayLarge?.copyWith(
-            fontSize: 64,
-            fontFeatures: const [FontFeature.tabularFigures()],
+        if (ringing)
+          GestureDetector(
+            onTap: onTapRinging,
+            child: Text(
+              AppStrings.napRingingMessage,
+              textAlign: TextAlign.center,
+              style: textTheme.displayLarge?.copyWith(fontSize: 28),
+            ),
+          )
+        else
+          Text(
+            '${minutes.toString().padLeft(2, '0')}:${seconds.toString().padLeft(2, '0')}',
+            textAlign: TextAlign.center,
+            style: textTheme.displayLarge?.copyWith(
+              fontSize: 64,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
           ),
-        ),
         const SizedBox(height: AppSpacing.sm),
         Text(
           AppStrings.napRunningSummary(_formatTime(ringAt.toLocal()), nap.plannedMinutes),

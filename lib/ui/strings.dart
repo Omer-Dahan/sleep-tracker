@@ -44,6 +44,7 @@ class AppStrings {
   static const napArmUnavailable = 'לא ניתן להפעיל את התנומה כרגע.';
   static String napArmUnknownReason(String reason) =>
       'לא ניתן להפעיל את התנומה כרגע ($reason).';
+  static const napRingingMessage = 'ההתראה מצלצלת · הקש כאן לפתיחה';
 
   static const todayTitle = 'היום';
   static const todayPlaceholder = 'אין עדיין נתוני שינה';
