@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/error_log.dart';
 import '../../core/nap.dart';
+import '../../core/nap_alarm_channel.dart';
 import '../../core/nap_presets.dart';
 import '../../data/night_repository.dart';
 import '../strings.dart';
@@ -108,7 +109,7 @@ class NapScreen extends StatefulWidget {
 }
 
 class _NapScreenState extends State<NapScreen> {
-  static const _channel = MethodChannel('sheket/nap_timer');
+  static const _channel = MethodChannel(napAlarmChannelName);
   static const _timeout = Duration(seconds: 4);
 
   bool _loading = true;
@@ -193,10 +194,13 @@ class _NapScreenState extends State<NapScreen> {
       await _channel.invokeMapMethod<String, dynamic>(method, args).timeout(_timeout) ??
       {};
 
-  String? _armErrorMessage(String? reason) => switch (reason) {
+  String _armErrorMessage(String? reason) => switch (reason) {
     'full_screen_denied' => AppStrings.napArmFullScreenDenied,
     'exact_alarm_denied' => AppStrings.napArmExactAlarmDenied,
-    _ => AppStrings.napArmUnavailable,
+    'notifications_disabled' => AppStrings.napArmNotificationsDisabled,
+    'foreground_required' => AppStrings.napArmForegroundRequired,
+    null => AppStrings.napArmUnavailable,
+    _ => AppStrings.napArmUnknownReason(reason),
   };
 
   Future<void> _selectPreset(int minutes) async {
@@ -241,7 +245,7 @@ class _NapScreenState extends State<NapScreen> {
       if (mounted) {
         setState(() {
           _busy = false;
-          _armError = AppStrings.napArmUnavailable;
+          _armError = _armErrorMessage(error.code);
         });
       }
       return;

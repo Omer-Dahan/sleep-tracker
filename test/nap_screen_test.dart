@@ -3,12 +3,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:sheket/core/nap_alarm_channel.dart';
 import 'package:sheket/core/nap_presets.dart';
 import 'package:sheket/ui/screens/nap_screen.dart';
 import 'package:sheket/ui/strings.dart';
 import 'package:sheket/ui/theme/app_theme.dart';
 
-const _channel = MethodChannel('sheket/nap_timer');
+const _channel = MethodChannel(napAlarmChannelName);
+const _staleChannel = MethodChannel('sheket/nap_timer');
 
 Widget _wrap(Widget child) {
   return MaterialApp(
@@ -28,6 +30,8 @@ void main() {
   tearDown(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(_channel, null);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(_staleChannel, null);
   });
 
   testWidgets('idle view shows the default duration, wake time and presets', (tester) async {
@@ -100,6 +104,78 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text(AppStrings.napArmExactAlarmDenied), findsOneWidget);
+  });
+
+  testWidgets('arming only calls the shared channel, never the stale one', (tester) async {
+    final now = DateTime(2026, 11, 21, 13, 0);
+    var staleCalled = false;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      _staleChannel,
+      (call) async {
+        staleCalled = true;
+        return {'armed': true};
+      },
+    );
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      _channel,
+      (call) async => call.method == 'armNapTimer' ? {'armed': true} : {},
+    );
+    final repository = InMemoryNapRepository();
+    await tester.pumpWidget(_wrap(NapScreen(repository: repository, now: () => now)));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text(AppStrings.napStartButton));
+    await tester.pumpAndSettle();
+
+    expect(staleCalled, isFalse);
+    expect(await repository.runningNap(), isNotNull);
+  });
+
+  testWidgets('each native PlatformException reason gets its own Hebrew line', (tester) async {
+    final cases = {
+      'full_screen_denied': AppStrings.napArmFullScreenDenied,
+      'exact_alarm_denied': AppStrings.napArmExactAlarmDenied,
+      'notifications_disabled': AppStrings.napArmNotificationsDisabled,
+      'foreground_required': AppStrings.napArmForegroundRequired,
+    };
+
+    for (final entry in cases.entries) {
+      final now = DateTime(2026, 11, 21, 13, 0);
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+        _channel,
+        (call) async => throw PlatformException(code: entry.key),
+      );
+      await tester.pumpWidget(
+        _wrap(NapScreen(repository: InMemoryNapRepository(), now: () => now)),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text(AppStrings.napStartButton));
+      await tester.pumpAndSettle();
+
+      expect(find.text(entry.value), findsOneWidget);
+      expect(find.text(AppStrings.napArmUnavailable), findsNothing);
+
+      await tester.pumpWidget(const SizedBox());
+      await tester.pumpAndSettle();
+    }
+  });
+
+  testWidgets('an unrecognized PlatformException reason names the raw code', (tester) async {
+    final now = DateTime(2026, 11, 21, 13, 0);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      _channel,
+      (call) async => throw PlatformException(code: 'some_new_reason'),
+    );
+    await tester.pumpWidget(
+      _wrap(NapScreen(repository: InMemoryNapRepository(), now: () => now)),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text(AppStrings.napStartButton));
+    await tester.pumpAndSettle();
+
+    expect(find.text(AppStrings.napArmUnknownReason('some_new_reason')), findsOneWidget);
   });
 
   testWidgets('cancelling a running nap asks for confirmation before ending it', (tester) async {

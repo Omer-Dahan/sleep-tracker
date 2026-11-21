@@ -40,6 +40,13 @@ class MainActivity : FlutterActivity() {
         private const val ACTIVITY_RECOGNITION_PERMISSION_REQUEST_CODE = 9002
         private const val ACTIVITY_RECOGNITION_PERMISSION = "android.permission.ACTIVITY_RECOGNITION"
         private const val SLEEP_REGISTER_TIMEOUT_SECONDS = 4L
+
+        // Must stay identical to napAlarmChannelName in lib/core/nap_alarm_channel.dart.
+        private const val NAP_ALARM_METHOD_CHANNEL = "com.omer.sheket/nap_alarm"
+
+        // Legacy name the Dart side used before it adopted the shared constant above;
+        // kept registered so a stale build still arms the alarm.
+        private const val NAP_ALARM_METHOD_CHANNEL_LEGACY = "sheket/nap_timer"
     }
 
     private var napAlarm: NapAlarm? = null
@@ -184,7 +191,9 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler(clockAlarm::handle)
         val napAlarm = NapAlarm(this)
         this.napAlarm = napAlarm
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.omer.sheket/nap_alarm")
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NAP_ALARM_METHOD_CHANNEL)
+            .setMethodCallHandler(napAlarm::handle)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NAP_ALARM_METHOD_CHANNEL_LEGACY)
             .setMethodCallHandler(napAlarm::handle)
         ReminderAlarms.install(this, flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName).setMethodCallHandler { call, result ->

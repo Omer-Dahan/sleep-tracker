@@ -37,7 +37,13 @@ class AppStrings {
       'התנומה לא הופעלה כי אין הרשאה להתראה במסך מלא.';
   static const napArmExactAlarmDenied =
       'התנומה לא הופעלה כי אין הרשאה לתזמון מדויק.';
+  static const napArmNotificationsDisabled =
+      'התנומה לא הופעלה כי ההתראות כבויות במכשיר.';
+  static const napArmForegroundRequired =
+      'התנומה לא הופעלה כי האפליקציה צריכה להיות פתוחה כדי להפעיל אותה.';
   static const napArmUnavailable = 'לא ניתן להפעיל את התנומה כרגע.';
+  static String napArmUnknownReason(String reason) =>
+      'לא ניתן להפעיל את התנומה כרגע ($reason).';
 
   static const todayTitle = 'היום';
   static const todayPlaceholder = 'אין עדיין נתוני שינה';
