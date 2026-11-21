@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../core/error_log.dart';
 import '../core/learned_bedtime.dart';
 import '../core/models.dart';
+import '../core/nap.dart';
 import '../core/sensor_source.dart';
 import '../core/sleep_algorithm.dart';
 import '../core/sleep_window_preference.dart';
@@ -458,7 +459,7 @@ Future<Database> _openWithSchema() async {
   final path = p.join(dir, 'sheket.db');
   return openDatabase(
       path,
-      version: 4,
+      version: 5,
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
           await db.execute("ALTER TABLE nights ADD COLUMN sleep_date TEXT");
@@ -498,6 +499,7 @@ Future<Database> _openWithSchema() async {
           await db.execute("ALTER TABLE nights ADD COLUMN sensor_conflict INTEGER");
         }
         if (oldVersion < 4) await _createNightBreaks(db);
+        if (oldVersion < 5) await _createNaps(db);
       },
       onCreate: (db, version) async {
         await db.execute('''
@@ -524,6 +526,7 @@ Future<Database> _openWithSchema() async {
           )
         ''');
         await _createNightBreaks(db);
+        await _createNaps(db);
       },
     );
 }
@@ -534,6 +537,22 @@ Future<void> _createNightBreaks(Database db) => db.execute('''
     start_utc INTEGER NOT NULL,
     end_utc INTEGER NOT NULL CHECK (end_utc > start_utc),
     PRIMARY KEY (night_id, start_utc)
+  )
+''');
+
+/// Naps are per-timer, so unlike `nights` there is no unique constraint on
+/// `sleep_date`: several naps can land on the same day.
+Future<void> _createNaps(Database db) => db.execute('''
+  CREATE TABLE IF NOT EXISTS naps (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    sleep_date TEXT NOT NULL,
+    start_utc INTEGER NOT NULL,
+    planned_minutes INTEGER NOT NULL,
+    ring_utc INTEGER NOT NULL,
+    ended_utc INTEGER,
+    status TEXT NOT NULL,
+    preset_name TEXT,
+    created_at INTEGER NOT NULL
   )
 ''');
 
@@ -989,5 +1008,164 @@ class InMemoryNightRepository extends NightRepository {
   Future<void> deleteOrphanSegments() async {
     final liveIds = _nights.map((n) => n.id).toSet();
     _segmentsByNightId.removeWhere((id, _) => !liveIds.contains(id));
+  }
+}
+
+/// How long a `running` nap is allowed to sit past its ring time before
+/// [NapRepository.pendingNapThatDied] treats it as dead.
+const napDeadAfter = Duration(minutes: 30);
+
+/// Persists [Nap]s, each its own row in the `naps` table. Unlike
+/// [NightRepository], nothing here ever reads or writes `nights`.
+abstract class NapRepository {
+  /// Inserts a new `running` nap starting at [start] and returns it.
+  Future<Nap> startNap({
+    required DateTime start,
+    required int plannedMinutes,
+    required DateTime ringAt,
+    String? presetName,
+  });
+
+  /// Marks the nap with [id] `completed`, recording [endedAt].
+  Future<Nap> completeNap(int id, DateTime endedAt);
+
+  /// Marks the nap with [id] `cancelled`, recording [endedAt].
+  Future<Nap> cancelNap(int id, DateTime endedAt);
+
+  /// The `running` nap, if any.
+  Future<Nap?> runningNap();
+
+  /// All naps whose sleep date matches [day], oldest first.
+  Future<List<Nap>> napsOn(DateTime day);
+
+  /// The most recently started naps, newest first.
+  Future<List<Nap>> recentNaps({int limit = 20});
+
+  /// Closes any `running` nap whose ring time is more than [napDeadAfter]
+  /// old, as `completed` with `endedUtc` set to its ring time, so a crash
+  /// mid-nap never leaves a nap running forever. Returns the naps it closed.
+  Future<List<Nap>> pendingNapThatDied({DateTime? now});
+}
+
+/// sqflite-backed [NapRepository] over the shared [SheketDatabase] handle.
+class SqfliteNapRepository extends NapRepository {
+  SqfliteNapRepository({Database? database}) : _injectedDb = database;
+
+  final Database? _injectedDb;
+
+  Future<T> _run<T>(String label, Future<T> Function(Database db) operation) {
+    final injected = _injectedDb;
+    if (injected != null) return operation(injected);
+    return SheketDatabase.run(label, operation);
+  }
+
+  @override
+  Future<Nap> startNap({
+    required DateTime start,
+    required int plannedMinutes,
+    required DateTime ringAt,
+    String? presetName,
+  }) async {
+    final nap = Nap(
+      sleepDate: sleepDateKey(start),
+      startUtc: start.toUtc(),
+      plannedMinutes: plannedMinutes,
+      ringUtc: ringAt.toUtc(),
+      status: NapStatus.running,
+      presetName: presetName,
+      createdAt: DateTime.now().toUtc(),
+    );
+    final id = await _run('startNap', (db) => db.insert('naps', nap.toRow()));
+    return nap.copyWith(id: id);
+  }
+
+  @override
+  Future<Nap> completeNap(int id, DateTime endedAt) =>
+      _closeNap(id, endedAt, NapStatus.completed);
+
+  @override
+  Future<Nap> cancelNap(int id, DateTime endedAt) =>
+      _closeNap(id, endedAt, NapStatus.cancelled);
+
+  Future<Nap> _closeNap(int id, DateTime endedAt, NapStatus status) =>
+      _run('closeNap', (db) async {
+        final updated = await db.update(
+          'naps',
+          {
+            'ended_utc': endedAt.toUtc().millisecondsSinceEpoch,
+            'status': status.name,
+          },
+          where: 'id = ?',
+          whereArgs: [id],
+        );
+        if (updated == 0) throw StateError('Nap $id no longer exists');
+        final rows = await db.query('naps', where: 'id = ?', whereArgs: [id]);
+        return Nap.fromRow(rows.single);
+      });
+
+  @override
+  Future<Nap?> runningNap() async {
+    final rows = await _run(
+      'runningNap',
+      (db) => db.query(
+        'naps',
+        where: 'status = ?',
+        whereArgs: [NapStatus.running.name],
+        orderBy: 'start_utc DESC',
+        limit: 1,
+      ),
+    );
+    return rows.isEmpty ? null : Nap.fromRow(rows.single);
+  }
+
+  @override
+  Future<List<Nap>> napsOn(DateTime day) async {
+    final rows = await _run(
+      'napsOn',
+      (db) => db.query(
+        'naps',
+        where: 'sleep_date = ?',
+        whereArgs: [sleepDateKey(day)],
+        orderBy: 'start_utc ASC',
+      ),
+    );
+    return rows.map(Nap.fromRow).toList();
+  }
+
+  @override
+  Future<List<Nap>> recentNaps({int limit = 20}) async {
+    final rows = await _run(
+      'recentNaps',
+      (db) => db.query('naps', orderBy: 'start_utc DESC', limit: limit),
+    );
+    return rows.map(Nap.fromRow).toList();
+  }
+
+  @override
+  Future<List<Nap>> pendingNapThatDied({DateTime? now}) async {
+    final cutoff = (now ?? DateTime.now()).toUtc().subtract(napDeadAfter);
+    return _run('pendingNapThatDied', (db) async {
+      final rows = await db.query(
+        'naps',
+        where: 'status = ? AND ring_utc < ?',
+        whereArgs: [NapStatus.running.name, cutoff.millisecondsSinceEpoch],
+      );
+      final stale = rows.map(Nap.fromRow).toList();
+      for (final nap in stale) {
+        await db.update(
+          'naps',
+          {
+            'ended_utc': nap.ringUtc.millisecondsSinceEpoch,
+            'status': NapStatus.completed.name,
+          },
+          where: 'id = ?',
+          whereArgs: [nap.id],
+        );
+      }
+      return [
+        for (final nap in stale)
+          nap.copyWith(status: NapStatus.completed, endedUtc: nap.ringUtc),
+      ];
+    });
   }
 }
