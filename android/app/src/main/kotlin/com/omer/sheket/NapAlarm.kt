@@ -248,8 +248,9 @@ class NapAlarmActivity : Activity() {
             gravity = Gravity.CENTER
             setPadding(0, dp(16), 0, 0)
         }
+        val durationText = if (minutes == 1) "תנומה של דקה" else "תנומה של $minutes דקות"
         val subtitle = TextView(this).apply {
-            text = "תנומה של $minutes דקות · $now"
+            text = "$durationText · $now"
             textSize = 14f
             alpha = 0.7f
             setTextColor(ink)

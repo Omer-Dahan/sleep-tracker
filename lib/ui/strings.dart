@@ -22,7 +22,9 @@ class AppStrings {
   static const napPresetLastGuard = 'צריך להישאר לפחות תזכורת אחת.';
   static const napDoneEditing = 'סגירה';
   static String napRunningSummary(String time, int minutes) =>
-      'מתעורר ב-$time · תנומה של $minutes דקות';
+      'מתעורר ב-$time · ${napDuration(minutes)}';
+  static String napDuration(int minutes) =>
+      minutes == 1 ? 'תנומה של דקה' : 'תנומה של $minutes דקות';
   static const napAddFiveMinutes = '+ 5 דקות';
   static const napCancelButton = 'ביטול התנומה';
   static const napCancelConfirmTitle = 'לבטל את התנומה?';
