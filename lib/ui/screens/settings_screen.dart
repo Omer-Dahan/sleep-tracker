@@ -132,6 +132,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   bool? _napTestFullScreenAllowed;
   Timer? _napTestWatchdog;
   int _napTestAttempt = 0;
+  bool _napFullScreenAllowed = true;
 
   @override
   void initState() {
@@ -146,7 +147,22 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     _loadAppVersion();
     _loadSensorCorroborationState();
     _loadNapPreferences();
+    _checkNapFullScreenState();
   }
+
+  /// Mirrors the nap tab's standing row: checked on launch and again on
+  /// every resume so the two places never disagree about the permission.
+  Future<void> _checkNapFullScreenState() async {
+    Map<Object?, Object?> state;
+    try {
+      state = await _napTimerChannel.invokeMapMethod<String, dynamic>('napTimerState') ?? {};
+    } catch (_) {
+      return;
+    }
+    if (mounted) setState(() => _napFullScreenAllowed = state['fullScreenAllowed'] != false);
+  }
+
+  Future<void> _openNapFullScreenSettings() => _napTimerChannel.invokeMethod('openFullScreenIntentSettings');
 
   Future<void> _loadNapPreferences() async {
     final prefs = await SharedPreferences.getInstance();
@@ -391,6 +407,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       _updateReminders();
       _checkHealthWriteState();
       _syncHealthWritesIfEnabled();
+      _checkNapFullScreenState();
     }
   }
 
@@ -894,6 +911,12 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     return _SettingsSection(
       title: AppStrings.settingsNapSection,
       children: [
+        if (!_napFullScreenAllowed)
+          _SettingsRow(
+            label: AppStrings.napFullScreenMissingRow,
+            actionLabel: AppStrings.napFullScreenMissingAction,
+            onAction: _openNapFullScreenSettings,
+          ),
         _SettingsRow(
           label: AppStrings.settingsNapDefaultDuration,
           trailing: TextButton(

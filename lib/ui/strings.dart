@@ -47,6 +47,22 @@ class AppStrings {
   static String napArmUnknownReason(String reason) =>
       'לא ניתן להפעיל את התנומה כרגע ($reason).';
   static const napRingingMessage = 'ההתראה מצלצלת · הקש כאן לפתיחה';
+  static const napPermissionSheetFullScreenTitle = 'כדי שהתנומה תעיר אותך';
+  static const napPermissionSheetFullScreenBody =
+      'אנדרואיד דורש הרשאה כדי להציג את מסך ההתראה מעל מסך הנעילה.';
+  static const napPermissionSheetExactAlarmTitle = 'כדי שהתנומה תתחיל בזמן';
+  static const napPermissionSheetExactAlarmBody =
+      'אנדרואיד דורש הרשאת תזמון מדויק כדי להפעיל את ההתראה בדיוק בזמן שנבחר.';
+  static const napPermissionSheetNotificationsTitle = 'כדי שהתנומה תוכל להתריע';
+  static const napPermissionSheetNotificationsBody =
+      'ההתראות כבויות במכשיר, כך שההתראה לא תוכל להישמע.';
+  static const napPermissionSheetOpenSettings = 'פתח הגדרות הרשאה';
+  static const napPermissionSheetCancel = 'ביטול';
+  static const napFullScreenMissingRow = 'חסרה הרשאת מסך מלא להתראה';
+  static const napFullScreenMissingAction = 'אפשר';
+  static const napFullScreenGrantedArmed = 'ההרשאה אושרה, התנומה הופעלה';
+  static const napArmLimitedMessage =
+      'ההתראה תצלצל, אבל המסך לא יידלק עד לאישור ההרשאה';
 
   static const todayTitle = 'היום';
   static const todayPlaceholder = 'אין עדיין נתוני שינה';

@@ -360,16 +360,14 @@ void main() {
 
   testWidgets('reconciling an already-closed nap does nothing', (tester) async {
     final now = DateTime(2026, 11, 21, 13, 0);
-    var callCount = 0;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
       _channel,
-      (call) async {
-        if (call.method == 'napTimerState') callCount++;
-        return switch (call.method) {
-          'armNapTimer' => {'armed': true},
-          'napTimerState' => {'cancelled': true},
-          _ => {},
-        };
+      (call) async => switch (call.method) {
+        'armNapTimer' => {'armed': true},
+        // Only fullScreenAllowed matters here: with no running nap, the
+        // resume path's reconciliation never dereferences it.
+        'napTimerState' => {'cancelled': true, 'fullScreenAllowed': true},
+        _ => {},
       },
     );
     final repository = InMemoryNapRepository();
@@ -391,7 +389,6 @@ void main() {
     final after = (await repository.recentNaps(limit: 1)).single;
     expect(after.status, before.status);
     expect(after.endedUtc, before.endedUtc);
-    expect(callCount, 0);
     expect(find.text(AppStrings.napStartButton), findsOneWidget);
   });
 

@@ -133,6 +133,10 @@ class _NapScreenState extends State<NapScreen> with WidgetsBindingObserver {
   Timer? _ringingPoll;
   DateTime _clockNow = DateTime.now();
   bool? _wasVisible;
+  bool _fullScreenAllowed = true;
+  bool _napLimited = false;
+  bool _pendingFullScreenGrant = false;
+  final Set<Timer> _callWatchdogs = {};
 
   DateTime get _effectiveRing => _ringOverride ?? _running!.ringUtc;
 
@@ -165,7 +169,30 @@ class _NapScreenState extends State<NapScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _reconcileExternally();
+    if (state == AppLifecycleState.resumed) {
+      _reconcileExternally();
+      _refreshFullScreenState();
+    }
+  }
+
+  /// Re-checks `fullScreenAllowed` from the native side, used both to keep
+  /// the standing row current on resume and to arm immediately if the user
+  /// just came back from granting it from [_showNapPermissionSheet].
+  Future<void> _refreshFullScreenState() async {
+    Map<String, dynamic> state;
+    try {
+      state = await _call('napTimerState');
+    } catch (_) {
+      return;
+    }
+    if (!mounted) return;
+    final allowed = state['fullScreenAllowed'] != false;
+    final wasPending = _pendingFullScreenGrant;
+    _pendingFullScreenGrant = false;
+    setState(() => _fullScreenAllowed = allowed);
+    if (wasPending && allowed && _running == null && !_busy) {
+      await _armAndStart(grantedJustNow: true);
+    }
   }
 
   @override
@@ -173,6 +200,10 @@ class _NapScreenState extends State<NapScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.removeObserver(this);
     _ticker?.cancel();
     _ringingPoll?.cancel();
+    for (final watchdog in _callWatchdogs) {
+      watchdog.cancel();
+    }
+    _callWatchdogs.clear();
     super.dispose();
   }
 
@@ -194,6 +225,7 @@ class _NapScreenState extends State<NapScreen> with WidgetsBindingObserver {
       setState(() {
         _running = null;
         _ringOverride = null;
+        _napLimited = false;
         _recent = recent;
       });
       return;
@@ -215,6 +247,11 @@ class _NapScreenState extends State<NapScreen> with WidgetsBindingObserver {
       running = await _reconcileWithNativeState(running);
     }
     final recent = await widget.repository.recentNaps(limit: 5);
+    var fullScreenAllowed = true;
+    try {
+      final state = await _call('napTimerState');
+      fullScreenAllowed = state['fullScreenAllowed'] != false;
+    } catch (_) {}
     if (!mounted) return;
     setState(() {
       _presets = presets;
@@ -223,6 +260,7 @@ class _NapScreenState extends State<NapScreen> with WidgetsBindingObserver {
           : presets.first.minutes;
       _running = running;
       _recent = recent;
+      _fullScreenAllowed = fullScreenAllowed;
       _loading = false;
     });
     if (running != null) _startTicker();
@@ -295,6 +333,7 @@ class _NapScreenState extends State<NapScreen> with WidgetsBindingObserver {
       setState(() {
         _running = null;
         _ringOverride = null;
+        _napLimited = false;
         _recent = recent;
       });
       return;
@@ -347,12 +386,38 @@ class _NapScreenState extends State<NapScreen> with WidgetsBindingObserver {
     return running;
   }
 
+  /// Caps every native call at [_timeout] with a watchdog [Timer] that is
+  /// tracked in [_callWatchdogs] and force-cancelled on [dispose]. A plain
+  /// `Future.timeout` leaves its own Timer running until it actually fires,
+  /// which trips Flutter test's "pending timer" check if the widget is
+  /// disposed first (e.g. in a test that never mocks this channel at all).
   Future<Map<String, dynamic>> _call(
     String method, [
     Map<String, Object>? args,
-  ]) async =>
-      await _channel.invokeMapMethod<String, dynamic>(method, args).timeout(_timeout) ??
-      {};
+  ]) {
+    final completer = Completer<Map<String, dynamic>>();
+    late final Timer watchdog;
+    watchdog = Timer(_timeout, () {
+      _callWatchdogs.remove(watchdog);
+      if (!completer.isCompleted) {
+        completer.completeError(TimeoutException('$method timed out'));
+      }
+    });
+    _callWatchdogs.add(watchdog);
+    _channel.invokeMapMethod<String, dynamic>(method, args).then(
+      (value) {
+        watchdog.cancel();
+        _callWatchdogs.remove(watchdog);
+        if (!completer.isCompleted) completer.complete(value ?? {});
+      },
+      onError: (Object error, StackTrace stack) {
+        watchdog.cancel();
+        _callWatchdogs.remove(watchdog);
+        if (!completer.isCompleted) completer.completeError(error, stack);
+      },
+    );
+    return completer.future;
+  }
 
   String _armErrorMessage(String? reason) => switch (reason) {
     'full_screen_denied' => AppStrings.napArmFullScreenDenied,
@@ -375,22 +440,61 @@ class _NapScreenState extends State<NapScreen> with WidgetsBindingObserver {
       _busy = true;
       _armError = null;
     });
+    var allowed = _fullScreenAllowed;
+    try {
+      final state = await _call('napTimerState');
+      allowed = state['fullScreenAllowed'] != false;
+    } catch (_) {}
+    if (!mounted) return;
+    setState(() => _fullScreenAllowed = allowed);
+    if (!allowed) {
+      final opened = await _showNapPermissionSheet(
+        title: AppStrings.napPermissionSheetFullScreenTitle,
+        body: AppStrings.napPermissionSheetFullScreenBody,
+        settingsMethod: 'openFullScreenIntentSettings',
+      );
+      if (!mounted) return;
+      if (opened) {
+        _pendingFullScreenGrant = true;
+        setState(() => _busy = false);
+        return;
+      }
+    }
+    await _armAndStart();
+  }
+
+  /// Opens a small sheet before anything is armed, explaining why the
+  /// permission in [settingsMethod] matters and offering to fix it. Returns
+  /// whether the user tapped through to settings.
+  Future<bool> _showNapPermissionSheet({
+    required String title,
+    required String body,
+    required String settingsMethod,
+  }) async {
+    final opened = await showModalBottomSheet<bool>(
+      context: context,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      builder: (context) => _NapPermissionSheet(title: title, body: body),
+    );
+    if (opened != true) return false;
+    try {
+      await _call(settingsMethod);
+    } catch (_) {}
+    return true;
+  }
+
+  /// Arms the native alarm and, once armed (even if [limited]), starts the
+  /// local nap row. Only a genuinely broken scheduling path still refuses.
+  Future<void> _armAndStart({bool grantedJustNow = false}) async {
+    setState(() => _busy = true);
     final start = widget.now();
     final ring = start.add(Duration(minutes: _minutes));
+    Map<String, dynamic> result;
     try {
-      final result = await _call('armNapTimer', {
+      result = await _call('armNapTimer', {
         'minutes': _minutes,
         'ringAt': ring.millisecondsSinceEpoch,
       });
-      if (result['armed'] != true) {
-        ErrorLog.instance.trace('nap.arm_failed', 'reason=${result['reason']}');
-        if (!mounted) return;
-        setState(() {
-          _busy = false;
-          _armError = _armErrorMessage(result['reason'] as String?);
-        });
-        return;
-      }
     } on TimeoutException {
       ErrorLog.instance.trace('nap.arm_failed', 'reason=timeout');
       if (mounted) {
@@ -419,6 +523,31 @@ class _NapScreenState extends State<NapScreen> with WidgetsBindingObserver {
       }
       return;
     }
+    if (result['armed'] != true) {
+      final reason = result['reason'] as String?;
+      ErrorLog.instance.trace('nap.arm_failed', 'reason=$reason');
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _armError = _armErrorMessage(reason);
+      });
+      if (reason == 'exact_alarm_denied' || reason == 'notifications_disabled') {
+        await _showNapPermissionSheet(
+          title: reason == 'exact_alarm_denied'
+              ? AppStrings.napPermissionSheetExactAlarmTitle
+              : AppStrings.napPermissionSheetNotificationsTitle,
+          body: reason == 'exact_alarm_denied'
+              ? AppStrings.napPermissionSheetExactAlarmBody
+              : AppStrings.napPermissionSheetNotificationsBody,
+          settingsMethod: reason == 'exact_alarm_denied'
+              ? 'openExactAlarmSettings'
+              : 'openNotificationSettings',
+        );
+      }
+      return;
+    }
+    final limited = result['limited'] == true;
+    if (limited) ErrorLog.instance.trace('nap.arm_limited', 'minutes=$_minutes');
     final nap = await widget.repository.startNap(
       start: start,
       plannedMinutes: _minutes,
@@ -430,7 +559,15 @@ class _NapScreenState extends State<NapScreen> with WidgetsBindingObserver {
       _running = nap;
       _ringOverride = null;
       _busy = false;
+      _napLimited = limited;
+      _fullScreenAllowed = !limited;
+      _armError = null;
     });
+    if (grantedJustNow && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text(AppStrings.napFullScreenGrantedArmed)),
+      );
+    }
     _startTicker();
   }
 
@@ -509,6 +646,7 @@ class _NapScreenState extends State<NapScreen> with WidgetsBindingObserver {
     setState(() {
       _running = null;
       _ringOverride = null;
+      _napLimited = false;
       _recent = recent;
       _busy = false;
       _armError = null;
@@ -535,6 +673,7 @@ class _NapScreenState extends State<NapScreen> with WidgetsBindingObserver {
                   ringing: _ringing,
                   busy: _busy,
                   armError: _armError,
+                  limited: _napLimited,
                   onAddFive: _addFiveMinutes,
                   onCancel: _confirmCancel,
                   onTapRinging: _pollRinging,
@@ -546,8 +685,10 @@ class _NapScreenState extends State<NapScreen> with WidgetsBindingObserver {
                   now: widget.now(),
                   busy: _busy,
                   armError: _armError,
+                  fullScreenAllowed: _fullScreenAllowed,
                   onSelectPreset: _selectPreset,
                   onStart: _start,
+                  onOpenFullScreenSettings: () => _call('openFullScreenIntentSettings'),
                   onEditPresets: _editPresets,
                 ),
               const SizedBox(height: AppSpacing.xxl),
@@ -571,8 +712,10 @@ class _IdleView extends StatelessWidget {
     required this.now,
     required this.busy,
     required this.armError,
+    required this.fullScreenAllowed,
     required this.onSelectPreset,
     required this.onStart,
+    required this.onOpenFullScreenSettings,
     required this.onEditPresets,
   });
 
@@ -581,8 +724,10 @@ class _IdleView extends StatelessWidget {
   final DateTime now;
   final bool busy;
   final String? armError;
+  final bool fullScreenAllowed;
   final ValueChanged<int> onSelectPreset;
   final VoidCallback onStart;
+  final VoidCallback onOpenFullScreenSettings;
   final VoidCallback onEditPresets;
 
   @override
@@ -622,6 +767,14 @@ class _IdleView extends StatelessWidget {
           ],
         ),
         const SizedBox(height: AppSpacing.xl),
+        if (!fullScreenAllowed) ...[
+          _SettingsNudgeRow(
+            label: AppStrings.napFullScreenMissingRow,
+            actionLabel: AppStrings.napFullScreenMissingAction,
+            onAction: onOpenFullScreenSettings,
+          ),
+          const SizedBox(height: AppSpacing.md),
+        ],
         if (armError case final error?) ...[
           Semantics(
             liveRegion: true,
@@ -655,6 +808,7 @@ class _RunningView extends StatelessWidget {
     required this.ringing,
     required this.busy,
     required this.armError,
+    required this.limited,
     required this.onAddFive,
     required this.onCancel,
     required this.onTapRinging,
@@ -666,6 +820,7 @@ class _RunningView extends StatelessWidget {
   final bool ringing;
   final bool busy;
   final String? armError;
+  final bool limited;
   final VoidCallback onAddFive;
   final VoidCallback onCancel;
   final VoidCallback onTapRinging;
@@ -705,6 +860,14 @@ class _RunningView extends StatelessWidget {
           style: textTheme.bodyLarge?.copyWith(color: muted),
         ),
         const SizedBox(height: AppSpacing.xl),
+        if (limited) ...[
+          Text(
+            AppStrings.napArmLimitedMessage,
+            textAlign: TextAlign.center,
+            style: textTheme.bodySmall?.copyWith(color: muted),
+          ),
+          const SizedBox(height: AppSpacing.md),
+        ],
         if (armError case final error?) ...[
           Semantics(
             liveRegion: true,
@@ -731,6 +894,69 @@ class _RunningView extends StatelessWidget {
           ],
         ),
       ],
+    );
+  }
+}
+
+/// A standing row warning that a permission the nap alarm relies on is
+/// missing, with a text action that opens the matching settings screen.
+/// Used on the nap tab and mirrored in Settings so the two never disagree.
+class _SettingsNudgeRow extends StatelessWidget {
+  const _SettingsNudgeRow({required this.label, required this.actionLabel, required this.onAction});
+
+  final String label;
+  final String actionLabel;
+  final VoidCallback onAction;
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6);
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        Flexible(
+          child: Text(label, textAlign: TextAlign.center, style: TextStyle(color: muted)),
+        ),
+        TextButton(onPressed: onAction, child: Text(actionLabel)),
+      ],
+    );
+  }
+}
+
+/// Shown before arming when a permission the alarm relies on is missing,
+/// so the user gets a chance to grant it in context instead of hitting a
+/// dead end. Resolves with `true` when the user tapped through to settings.
+class _NapPermissionSheet extends StatelessWidget {
+  const _NapPermissionSheet({required this.title, required this.body});
+
+  final String title;
+  final String body;
+
+  @override
+  Widget build(BuildContext context) {
+    return SafeArea(
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(AppSpacing.xl, AppSpacing.lg, AppSpacing.xl, AppSpacing.xl),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(title, textAlign: TextAlign.center, style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: AppSpacing.sm),
+            Text(body, textAlign: TextAlign.center, style: Theme.of(context).textTheme.bodyMedium),
+            const SizedBox(height: AppSpacing.xl),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text(AppStrings.napPermissionSheetOpenSettings),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text(AppStrings.napPermissionSheetCancel),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

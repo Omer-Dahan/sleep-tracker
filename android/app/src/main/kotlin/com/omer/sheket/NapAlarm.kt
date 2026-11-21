@@ -64,6 +64,21 @@ internal class NapAlarm(private val activity: MainActivity) {
                 openFullScreenIntentSettings()
                 result.success(null)
             }
+            "openExactAlarmSettings" -> {
+                openSettings(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, appUri()))
+                result.success(null)
+            }
+            "openNotificationSettings" -> {
+                openSettings(
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                            .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName)
+                    } else {
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, appUri())
+                    },
+                )
+                result.success(null)
+            }
             else -> result.notImplemented()
         }
     }
@@ -73,19 +88,23 @@ internal class NapAlarm(private val activity: MainActivity) {
     private fun state(reason: String? = null): Map<String, Any?> {
         val time = prefs.getLong("time", 0)
         val fullScreenAllowed = fullScreenAllowed()
-        val active = fullScreenAllowed && time > System.currentTimeMillis() &&
+        val active = time > System.currentTimeMillis() &&
             napDelivery(activity, PendingIntent.FLAG_NO_CREATE) != null &&
             (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms())
         val confirmed = active && alarms.nextAlarmClock?.triggerTime == time
+        val limited = confirmed && !fullScreenAllowed
         val resolvedReason = reason ?: when {
-            !fullScreenAllowed -> "full_screen_denied"
             active && !confirmed -> "unconfirmed"
             !active && time != 0L -> "no_pending_alarm"
             else -> null
         }
-        Log.i(TAG, "state: armed=$confirmed time=$time reason=$resolvedReason fullScreenAllowed=$fullScreenAllowed")
+        Log.i(
+            TAG,
+            "state: armed=$confirmed limited=$limited time=$time reason=$resolvedReason fullScreenAllowed=$fullScreenAllowed",
+        )
         return mapOf(
             "armed" to confirmed,
+            "limited" to limited,
             "time" to time.takeIf { active },
             "reason" to resolvedReason,
             "fullScreenAllowed" to fullScreenAllowed,
@@ -98,10 +117,6 @@ internal class NapAlarm(private val activity: MainActivity) {
     }
 
     private fun arm(delayMs: Long, label: String): Map<String, Any?> {
-        if (!fullScreenAllowed()) {
-            Log.w(TAG, "arm: denied, full screen intent not permitted")
-            return state("full_screen_denied")
-        }
         if (Build.VERSION.SDK_INT >= 31 && !alarms.canScheduleExactAlarms()) {
             Log.w(TAG, "arm: denied, exact alarms not permitted")
             return state("exact_alarm_denied")
@@ -124,7 +139,7 @@ internal class NapAlarm(private val activity: MainActivity) {
             return state("exact_alarm_denied")
         }
         prefs.edit().clear().putLong("time", next).apply()
-        Log.i(TAG, "arm: scheduled for $next ($label)")
+        Log.i(TAG, "arm: scheduled for $next ($label) fullScreenAllowed=${fullScreenAllowed()}")
         return state()
     }
 
@@ -140,12 +155,14 @@ internal class NapAlarm(private val activity: MainActivity) {
     }
 
     private fun openFullScreenIntentSettings() {
-        Log.i(TAG, "openFullScreenIntentSettings: launching settings")
-        activity.startActivity(
-            Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT)
-                .setData(Uri.parse("package:${activity.packageName}"))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
-        )
+        openSettings(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).setData(appUri()))
+    }
+
+    private fun appUri(): Uri = Uri.parse("package:${activity.packageName}")
+
+    private fun openSettings(intent: Intent) {
+        Log.i(TAG, "openSettings: launching ${intent.action}")
+        activity.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 }
 
