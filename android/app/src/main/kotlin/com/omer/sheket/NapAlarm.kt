@@ -22,8 +22,18 @@ import android.os.Vibrator
 import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
 import android.widget.Button
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 
@@ -99,9 +109,10 @@ internal class NapAlarm(private val activity: MainActivity) {
             return state("notifications_disabled")
         }
         val next = System.currentTimeMillis() + delayMs
-        val delivery = checkNotNull(napDelivery(activity, PendingIntent.FLAG_UPDATE_CURRENT, label))
+        val minutes = (delayMs / 60_000L).toInt()
+        val delivery = checkNotNull(napDelivery(activity, PendingIntent.FLAG_UPDATE_CURRENT, label, minutes))
         try {
-            alarms.setAlarmClock(AlarmManager.AlarmClockInfo(next, napScreen(activity)), delivery)
+            alarms.setAlarmClock(AlarmManager.AlarmClockInfo(next, napScreen(activity, minutes)), delivery)
         } catch (_: SecurityException) {
             Log.e(TAG, "arm: SecurityException scheduling alarm clock")
             delivery.cancel()
@@ -136,15 +147,17 @@ internal class NapAlarm(private val activity: MainActivity) {
 private const val NAP_CHANNEL = "nap_alarm"
 private const val NAP_ID = 1009
 
-private fun napDelivery(context: Context, flags: Int, label: String? = null): PendingIntent? =
+private fun napDelivery(context: Context, flags: Int, label: String? = null, minutes: Int = 0): PendingIntent? =
     PendingIntent.getBroadcast(
-        context, NAP_ID, Intent(context, NapAlarmReceiver::class.java).putExtra("label", label),
+        context, NAP_ID,
+        Intent(context, NapAlarmReceiver::class.java).putExtra("label", label).putExtra("minutes", minutes),
         flags or PendingIntent.FLAG_IMMUTABLE,
     )
 
-private fun napScreen(context: Context): PendingIntent =
+private fun napScreen(context: Context, minutes: Int = 0): PendingIntent =
     PendingIntent.getActivity(
         context, NAP_ID, Intent(context, NapAlarmActivity::class.java)
+            .putExtra("minutes", minutes)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
     )
@@ -162,7 +175,7 @@ class NapAlarmReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val notifications = context.getSystemService(NotificationManager::class.java)
         createNapChannel(notifications)
-        val screen = napScreen(context)
+        val screen = napScreen(context, intent.getIntExtra("minutes", 0))
         notifications.notify(
             NAP_ID,
             Notification.Builder(context, NAP_CHANNEL)
@@ -192,14 +205,91 @@ class NapAlarmActivity : Activity() {
             setTurnScreenOn(true)
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        setContentView(Button(this).apply {
-            text = "אני ער"
-            gravity = Gravity.CENTER
-            setOnClickListener { stopAndFinish() }
-        })
+        setContentView(buildRingingView(intent.getIntExtra("minutes", 0)))
         Log.i(TAG, "onCreate: ringing activity shown, SDK=${Build.VERSION.SDK_INT}")
         startAlarm()
     }
+
+    private fun buildRingingView(minutes: Int): View {
+        val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK ==
+            Configuration.UI_MODE_NIGHT_YES
+        val background = if (dark) Color.parseColor("#14100D") else Color.parseColor("#F6F1EA")
+        val ink = if (dark) Color.parseColor("#F2ECE3") else Color.parseColor("#2B2622")
+        val pine = Color.parseColor("#3F6659")
+        val clay = Color.parseColor("#B5624A")
+        val now = SimpleDateFormat("HH:mm", Locale.US).format(Date())
+
+        val root = LinearLayout(this).apply {
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            setBackgroundColor(background)
+            setPadding(dp(32), dp(32), dp(32), dp(32))
+        }
+
+        val clock = TextView(this).apply {
+            text = now
+            textSize = 64f
+            typeface = Typeface.SERIF
+            setTextColor(ink)
+            gravity = Gravity.CENTER
+        }
+        val title = TextView(this).apply {
+            text = "קום, התנומה נגמרה"
+            textSize = 28f
+            typeface = Typeface.SERIF
+            setTextColor(ink)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(16), 0, 0)
+        }
+        val subtitle = TextView(this).apply {
+            text = "תנומה של $minutes דקות · $now"
+            textSize = 14f
+            alpha = 0.7f
+            setTextColor(ink)
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8), 0, dp(40))
+        }
+        val wakeButton = Button(this).apply {
+            text = "אני ער"
+            gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
+            setBackground(
+                GradientDrawable().apply {
+                    setColor(pine)
+                    cornerRadius = dp(14).toFloat()
+                },
+            )
+            setOnClickListener { stopAndFinish() }
+        }
+        val snoozeButton = Button(this).apply {
+            text = "עוד 5 דקות"
+            gravity = Gravity.CENTER
+            setTextColor(clay)
+            setBackground(
+                GradientDrawable().apply {
+                    setStroke(dp(2), clay)
+                    cornerRadius = dp(14).toFloat()
+                    setColor(Color.TRANSPARENT)
+                },
+            )
+            setOnClickListener { stopAndFinish() }
+        }
+
+        root.addView(clock)
+        root.addView(title)
+        root.addView(subtitle)
+        root.addView(wakeButton, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(56)))
+        root.addView(
+            snoozeButton,
+            LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(56)).apply {
+                topMargin = dp(12)
+            },
+        )
+        return root
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private fun startAlarm() {
         player = MediaPlayer().apply {
