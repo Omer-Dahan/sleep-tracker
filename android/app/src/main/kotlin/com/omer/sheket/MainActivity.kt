@@ -22,6 +22,7 @@ import com.google.android.gms.location.SleepSegmentRequest
 import com.google.android.gms.tasks.Tasks
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.time.Instant
 import java.util.concurrent.ExecutionException
@@ -40,6 +41,8 @@ class MainActivity : FlutterActivity() {
         private const val ACTIVITY_RECOGNITION_PERMISSION = "android.permission.ACTIVITY_RECOGNITION"
         private const val SLEEP_REGISTER_TIMEOUT_SECONDS = 4L
     }
+
+    private var napAlarm: NapAlarm? = null
 
     /** Wraps a [MethodChannel.Result] so it can only ever be replied to once. */
     private class OneShotResult(private val result: MethodChannel.Result) {
@@ -75,6 +78,33 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: android.os.Bundle?) {
         super.onCreate(savedInstanceState)
         SleepCaptureScheduler.schedule(this)
+        handleNapDebugIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleNapDebugIntent(intent)
+    }
+
+    /** adb shell am start -a com.omer.sheket.DEBUG_NAP_ARM --ei minutes 2 -n com.omer.sheket/.MainActivity */
+    private fun handleNapDebugIntent(intent: Intent?) {
+        val napAlarm = this.napAlarm ?: return
+        val method = when (intent?.action) {
+            "com.omer.sheket.DEBUG_NAP_ARM" -> "armNapTimer"
+            "com.omer.sheket.DEBUG_NAP_SHOW_NOW" -> "showNapAlarmNow"
+            "com.omer.sheket.DEBUG_NAP_CANCEL" -> "cancelNapTimer"
+            else -> return
+        }
+        val minutes = intent?.getIntExtra("minutes", 2) ?: 2
+        napAlarm.handle(MethodCall(method, mapOf("minutes" to minutes)), object : MethodChannel.Result {
+            override fun success(result: Any?) {
+                android.util.Log.i("NapAlarmDebug", "$method -> $result")
+            }
+            override fun error(code: String, message: String?, details: Any?) {
+                android.util.Log.e("NapAlarmDebug", "$method failed: $code $message")
+            }
+            override fun notImplemented() = Unit
+        })
     }
 
     override fun onDestroy() {
@@ -152,6 +182,10 @@ class MainActivity : FlutterActivity() {
         val clockAlarm = ClockAlarm(this)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.omer.sheket/alarm")
             .setMethodCallHandler(clockAlarm::handle)
+        val napAlarm = NapAlarm(this)
+        this.napAlarm = napAlarm
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "com.omer.sheket/nap_alarm")
+            .setMethodCallHandler(napAlarm::handle)
         ReminderAlarms.install(this, flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName).setMethodCallHandler { call, result ->
             when (call.method) {

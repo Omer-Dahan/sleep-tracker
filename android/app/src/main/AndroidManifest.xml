@@ -49,6 +49,9 @@
         <activity android:exported="false" android:name=".WakeAlarmActivity"
             android:taskAffinity="com.omer.sheket.wake_alarm" />
         <receiver android:exported="false" android:name=".WakeAlarmReceiver" />
+        <activity android:exported="false" android:name=".NapAlarmActivity"
+            android:taskAffinity="com.omer.sheket.nap_alarm" />
+        <receiver android:exported="false" android:name=".NapAlarmReceiver" />
         <receiver android:exported="false" android:name=".ReminderAlarmReceiver" />
         <receiver android:exported="false"
             android:name="com.dexterous.flutterlocalnotifications.ActionBroadcastReceiver" />

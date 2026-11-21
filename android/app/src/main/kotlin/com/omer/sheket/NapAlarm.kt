@@ -1,0 +1,256 @@
+package com.omer.sheket
+
+import android.app.Activity
+import android.app.AlarmManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.media.AudioAttributes
+import android.media.MediaPlayer
+import android.media.RingtoneManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.net.Uri
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.provider.Settings
+import android.util.Log
+import android.view.Gravity
+import android.view.WindowManager
+import android.widget.Button
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+
+private const val TAG = "NapAlarm"
+
+/** Spike: proves AlarmManager.setAlarmClock + full-screen intent wakes the screen for a nap timer. */
+internal class NapAlarm(private val activity: MainActivity) {
+    private val alarms = activity.getSystemService(AlarmManager::class.java)
+    private val notifications = activity.getSystemService(NotificationManager::class.java)
+    private val prefs = activity.getSharedPreferences("nap_alarm", Context.MODE_PRIVATE)
+
+    fun handle(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "napTimerState" -> result.success(state())
+            "armNapTimer" -> {
+                val minutes = call.argument<Int>("minutes")
+                if (minutes == null || minutes <= 0) {
+                    Log.w(TAG, "armNapTimer: invalid_minutes argument=$minutes")
+                    result.error("invalid_minutes", "minutes must be a positive integer", null)
+                    return
+                }
+                result.success(arm(minutes * 60_000L, call.argument<String>("label") ?: "תנומה"))
+            }
+            // Diagnostic entry point: fires the alarm in 60s regardless of any minutes argument.
+            "showNapAlarmNow" -> result.success(arm(60_000L, call.argument<String>("label") ?: "אבחון"))
+            "cancelNapTimer" -> result.success(cancel())
+            "openFullScreenIntentSettings" -> {
+                openFullScreenIntentSettings()
+                result.success(null)
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    private fun fullScreenAllowed(): Boolean = Build.VERSION.SDK_INT < 34 || notifications.canUseFullScreenIntent()
+
+    private fun state(reason: String? = null): Map<String, Any?> {
+        val time = prefs.getLong("time", 0)
+        val fullScreenAllowed = fullScreenAllowed()
+        val active = fullScreenAllowed && time > System.currentTimeMillis() &&
+            napDelivery(activity, PendingIntent.FLAG_NO_CREATE) != null &&
+            (Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms())
+        val confirmed = active && alarms.nextAlarmClock?.triggerTime == time
+        val resolvedReason = reason ?: when {
+            !fullScreenAllowed -> "full_screen_denied"
+            active && !confirmed -> "unconfirmed"
+            !active && time != 0L -> "no_pending_alarm"
+            else -> null
+        }
+        Log.i(TAG, "state: armed=$confirmed time=$time reason=$resolvedReason fullScreenAllowed=$fullScreenAllowed")
+        return mapOf(
+            "armed" to confirmed,
+            "time" to time.takeIf { active },
+            "reason" to resolvedReason,
+            "fullScreenAllowed" to fullScreenAllowed,
+        )
+    }
+
+    private fun arm(delayMs: Long, label: String): Map<String, Any?> {
+        if (!fullScreenAllowed()) {
+            Log.w(TAG, "arm: denied, full screen intent not permitted")
+            return state("full_screen_denied")
+        }
+        if (Build.VERSION.SDK_INT >= 31 && !alarms.canScheduleExactAlarms()) {
+            Log.w(TAG, "arm: denied, exact alarms not permitted")
+            return state("exact_alarm_denied")
+        }
+        createNapChannel(notifications)
+        if (!notifications.areNotificationsEnabled() ||
+            notifications.getNotificationChannel(NAP_CHANNEL).importance == NotificationManager.IMPORTANCE_NONE
+        ) {
+            Log.w(TAG, "arm: denied, notifications disabled")
+            return state("notifications_disabled")
+        }
+        val next = System.currentTimeMillis() + delayMs
+        val delivery = checkNotNull(napDelivery(activity, PendingIntent.FLAG_UPDATE_CURRENT, label))
+        try {
+            alarms.setAlarmClock(AlarmManager.AlarmClockInfo(next, napScreen(activity)), delivery)
+        } catch (_: SecurityException) {
+            Log.e(TAG, "arm: SecurityException scheduling alarm clock")
+            delivery.cancel()
+            return state("exact_alarm_denied")
+        }
+        prefs.edit().putLong("time", next).apply()
+        Log.i(TAG, "arm: scheduled for $next ($label)")
+        return state()
+    }
+
+    private fun cancel(): Map<String, Any?> {
+        napDelivery(activity, PendingIntent.FLAG_NO_CREATE)?.let {
+            alarms.cancel(it)
+            it.cancel()
+        }
+        notifications.cancel(NAP_ID)
+        prefs.edit().clear().apply()
+        Log.i(TAG, "cancel: nap timer cancelled")
+        return state()
+    }
+
+    private fun openFullScreenIntentSettings() {
+        Log.i(TAG, "openFullScreenIntentSettings: launching settings")
+        activity.startActivity(
+            Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT)
+                .setData(Uri.parse("package:${activity.packageName}"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        )
+    }
+}
+
+private const val NAP_CHANNEL = "nap_alarm"
+private const val NAP_ID = 1009
+
+private fun napDelivery(context: Context, flags: Int, label: String? = null): PendingIntent? =
+    PendingIntent.getBroadcast(
+        context, NAP_ID, Intent(context, NapAlarmReceiver::class.java).putExtra("label", label),
+        flags or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+private fun napScreen(context: Context): PendingIntent =
+    PendingIntent.getActivity(
+        context, NAP_ID, Intent(context, NapAlarmActivity::class.java)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+    )
+
+private fun createNapChannel(notifications: NotificationManager) {
+    val channel = NotificationChannel(NAP_CHANNEL, "התראת תנומה", NotificationManager.IMPORTANCE_HIGH)
+    channel.setSound(
+        RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
+        AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build(),
+    )
+    notifications.createNotificationChannel(channel)
+}
+
+class NapAlarmReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val notifications = context.getSystemService(NotificationManager::class.java)
+        createNapChannel(notifications)
+        val screen = napScreen(context)
+        notifications.notify(
+            NAP_ID,
+            Notification.Builder(context, NAP_CHANNEL)
+                .setSmallIcon(R.drawable.ic_notification)
+                .setContentTitle("התראת תנומה")
+                .setContentText(intent.getStringExtra("label") ?: "תנומה")
+                .setCategory(Notification.CATEGORY_ALARM)
+                .setContentIntent(screen)
+                .setFullScreenIntent(screen, true)
+                .setAutoCancel(true)
+                .build(),
+        )
+        Log.i(TAG, "onReceive: nap notification posted with full-screen intent")
+    }
+}
+
+class NapAlarmActivity : Activity() {
+    private var player: MediaPlayer? = null
+    private var vibrator: Vibrator? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private var rampStart = 0L
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 27) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+        }
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        setContentView(Button(this).apply {
+            text = "אני ער"
+            gravity = Gravity.CENTER
+            setOnClickListener { stopAndFinish() }
+        })
+        Log.i(TAG, "onCreate: ringing activity shown, SDK=${Build.VERSION.SDK_INT}")
+        startAlarm()
+    }
+
+    private fun startAlarm() {
+        player = MediaPlayer().apply {
+            setAudioAttributes(
+                AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build(),
+            )
+            setDataSource(
+                this@NapAlarmActivity,
+                RingtoneManager.getActualDefaultRingtoneUri(this@NapAlarmActivity, RingtoneManager.TYPE_ALARM)
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
+            )
+            isLooping = true
+            setVolume(0.3f, 0.3f)
+            prepare()
+            start()
+        }
+        rampStart = System.currentTimeMillis()
+        rampVolume()
+        vibrator = getSystemService(Vibrator::class.java)
+        vibrator?.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 500, 500), 0))
+        Log.i(TAG, "startAlarm: looping alarm stream started with 20s ramp and repeating vibration")
+    }
+
+    private fun rampVolume() {
+        val player = player ?: return
+        val fraction = ((System.currentTimeMillis() - rampStart).toFloat() / 20_000f).coerceIn(0f, 1f)
+        val level = 0.3f + 0.7f * fraction
+        player.setVolume(level, level)
+        if (fraction < 1f) handler.postDelayed(::rampVolume, 200)
+    }
+
+    private fun stopAndFinish() {
+        Log.i(TAG, "stopAndFinish: user dismissed the alarm")
+        handler.removeCallbacksAndMessages(null)
+        vibrator?.cancel()
+        vibrator = null
+        player?.stop()
+        player?.release()
+        player = null
+        getSystemService(NotificationManager::class.java).cancel(NAP_ID)
+        finishAndRemoveTask()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        Log.i(TAG, "onDestroy: releasing player and vibration")
+        handler.removeCallbacksAndMessages(null)
+        vibrator?.cancel()
+        vibrator = null
+        player?.release()
+        player = null
+    }
+}
