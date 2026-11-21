@@ -760,7 +760,7 @@ class _RecentNaps extends StatelessWidget {
                     style: TextStyle(color: muted),
                   ),
                 ),
-                Text(_statusWord(nap.status)),
+                Text(_statusWord(nap.status), style: TextStyle(color: muted)),
               ],
             ),
           ),

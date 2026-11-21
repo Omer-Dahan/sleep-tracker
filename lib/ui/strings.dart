@@ -30,9 +30,9 @@ class AppStrings {
   static const napCancelConfirmTitle = 'לבטל את התנומה?';
   static const napCancelConfirmDismiss = 'חזרה';
   static const napRecentTitle = 'תנומות אחרונות';
-  static const napStatusRunning = 'פעיל';
-  static const napStatusCompleted = 'הושלם';
-  static const napStatusCancelled = 'בוטל';
+  static const napStatusRunning = 'רצה';
+  static const napStatusCompleted = 'הושלמה';
+  static const napStatusCancelled = 'בוטלה';
   static const napRelativeToday = 'היום';
   static const napRelativeYesterday = 'אתמול';
   static const napArmFullScreenDenied =

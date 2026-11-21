@@ -564,4 +564,40 @@ void main() {
     expect(find.text('תנומה קצרה'), findsOneWidget);
     expect(find.text('מחזור שלם'), findsOneWidget);
   });
+
+  testWidgets('the recent list shows a status word for a completed, a cancelled and a running nap', (
+    tester,
+  ) async {
+    final now = DateTime(2026, 11, 21, 13, 0);
+    final repository = InMemoryNapRepository();
+
+    final cancelled = await repository.startNap(
+      start: now.subtract(const Duration(hours: 3)),
+      plannedMinutes: 20,
+      ringAt: now.subtract(const Duration(hours: 2, minutes: 40)),
+    );
+    await repository.cancelNap(cancelled.id!, now.subtract(const Duration(hours: 2, minutes: 50)));
+
+    final completed = await repository.startNap(
+      start: now.subtract(const Duration(hours: 2)),
+      plannedMinutes: 20,
+      ringAt: now.subtract(const Duration(hours: 1, minutes: 40)),
+    );
+    await repository.completeNap(completed.id!, now.subtract(const Duration(hours: 1, minutes: 35)));
+
+    await repository.startNap(
+      start: now,
+      plannedMinutes: 20,
+      ringAt: now.add(const Duration(minutes: 20)),
+    );
+
+    await tester.pumpWidget(_wrap(NapScreen(repository: repository, now: () => now)));
+    await tester.pumpAndSettle();
+
+    expect(find.text(AppStrings.napStatusCancelled), findsOneWidget);
+    expect(find.text(AppStrings.napStatusCompleted), findsOneWidget);
+    expect(find.text(AppStrings.napStatusRunning), findsOneWidget);
+
+    await tester.pumpWidget(const SizedBox());
+  });
 }
