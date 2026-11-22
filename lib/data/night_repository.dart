@@ -283,9 +283,12 @@ abstract class NightRepository {
   /// One-time cleanup of nights stored before the start bracket in
   /// [withinStartBracket] existed: a night whose local start falls outside
   /// it can no longer be produced by the detector, so it is not a real
-  /// night. Guarded by [purgeMiddayNightsMarkerKey], so it only does real
-  /// work once.
-  Future<void> purgeMiddayNights();
+  /// night. Guarded by [marker], so it only does real work once.
+  ///
+  /// [marker] defaults to the real `SharedPreferences`-backed marker; tests
+  /// pass their own so this method never reads or writes the global
+  /// `SharedPreferences` mock state every other test in the file also uses.
+  Future<void> purgeMiddayNights({PurgeMarker marker = const SharedPreferencesPurgeMarker()});
 
   /// Computes and persists sensor corroboration, via [corroborateNight],
   /// for every night whose start falls within the last [days] days.
@@ -551,10 +554,36 @@ Future<Database> _openWithSchema() async {
     );
 }
 
-/// Marker set once [purgeMiddayNightsFromDb] has deleted (or inspected and kept)
-/// every night that predates the start bracket in [withinStartBracket]. A
-/// crash mid-purge leaves this unset, so the next launch retries.
+/// Whether [purgeMiddayNightsFromDb] has already run, read and set by a
+/// [PurgeMarker]. A crash mid-purge leaves this unset, so the next launch
+/// retries.
 const purgeMiddayNightsMarkerKey = 'purge_midday_nights_v1';
+
+/// Where [purgeMiddayNightsFromDb] records that it already ran, so a second
+/// call is a no-op. Injectable so every test gets its own marker instead of
+/// sharing the `SharedPreferences` singleton with every other test in the
+/// process.
+abstract class PurgeMarker {
+  Future<bool> read();
+  Future<void> write();
+}
+
+/// The production [PurgeMarker]: backed by the app's `SharedPreferences`.
+class SharedPreferencesPurgeMarker implements PurgeMarker {
+  const SharedPreferencesPurgeMarker();
+
+  @override
+  Future<bool> read() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(purgeMiddayNightsMarkerKey) ?? false;
+  }
+
+  @override
+  Future<void> write() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(purgeMiddayNightsMarkerKey, true);
+  }
+}
 
 /// A night whose local start falls outside [withinStartBracket], or whose
 /// duration exceeds 14 hours, cannot be a real night under today's detector
@@ -562,12 +591,14 @@ const purgeMiddayNightsMarkerKey = 'purge_midday_nights_v1';
 /// `night_breaks` rows) in one transaction, except a night the user
 /// corrected by hand, which is kept and traced as `night.purge_skipped`.
 ///
-/// Guarded by [purgeMiddayNightsMarkerKey] so the one indexed read of
-/// `nights.start_utc` this needs happens once ever, not on every open; the
-/// marker is only set after the delete transaction commits.
-Future<void> purgeMiddayNightsFromDb(Database db) async {
-  final prefs = await SharedPreferences.getInstance();
-  if (prefs.getBool(purgeMiddayNightsMarkerKey) ?? false) return;
+/// Guarded by [marker] so the one indexed read of `nights.start_utc` this
+/// needs happens once ever, not on every open; the marker is only written
+/// after the delete transaction commits.
+Future<void> purgeMiddayNightsFromDb(
+  Database db, {
+  PurgeMarker marker = const SharedPreferencesPurgeMarker(),
+}) async {
+  if (await marker.read()) return;
 
   final rows = await db.query(
     'nights',
@@ -603,7 +634,7 @@ Future<void> purgeMiddayNightsFromDb(Database db) async {
   }
   ErrorLog.instance.trace('night.purge', 'count=${toDelete.length} dates=${purgedDates.join(',')}');
 
-  await prefs.setBool(purgeMiddayNightsMarkerKey, true);
+  await marker.write();
 }
 
 /// Lets [SqfliteNightRepository.purgeMiddayNights] read every night's start
@@ -864,8 +895,8 @@ class SqfliteNightRepository extends NightRepository {
   );
 
   @override
-  Future<void> purgeMiddayNights() =>
-      _run('purgeMiddayNights', (db) => purgeMiddayNightsFromDb(db));
+  Future<void> purgeMiddayNights({PurgeMarker marker = const SharedPreferencesPurgeMarker()}) =>
+      _run('purgeMiddayNights', (db) => purgeMiddayNightsFromDb(db, marker: marker));
 
   @override
   Future<Night> upsertNight({
@@ -1095,7 +1126,7 @@ class InMemoryNightRepository extends NightRepository {
   }
 
   @override
-  Future<void> purgeMiddayNights() async {
+  Future<void> purgeMiddayNights({PurgeMarker marker = const SharedPreferencesPurgeMarker()}) async {
     // Only ever seeded with nights the detector could have produced today.
   }
 }

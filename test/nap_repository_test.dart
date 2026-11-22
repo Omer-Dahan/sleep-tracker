@@ -7,6 +7,18 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 import 'package:sheket/core/nap.dart';
 import 'package:sheket/data/night_repository.dart';
 
+/// An in-memory [PurgeMarker] so each test gets its own, instead of sharing
+/// the real `SharedPreferences` singleton with every other test in the file.
+class FakePurgeMarker implements PurgeMarker {
+  bool _written = false;
+
+  @override
+  Future<bool> read() async => _written;
+
+  @override
+  Future<void> write() async => _written = true;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(() {
@@ -119,5 +131,20 @@ void main() {
     expect(napsAfterSync, hasLength(1));
     expect((await naps.runningNap())!.sleepDate, sleepDateKey(start));
     expect(await nights.latestNight(), isNotNull);
+  });
+
+  test('purging on the shared handle does not stop a nap starting and reading after', () async {
+    final nights = SqfliteNightRepository();
+    final naps = SqfliteNapRepository();
+
+    await SheketDatabase.open();
+    await nights.purgeMiddayNights(marker: FakePurgeMarker());
+
+    final nap = await naps.startNap(start: start, plannedMinutes: 20, ringAt: ringAt);
+    final running = await naps.runningNap();
+
+    expect(running, isNotNull);
+    expect(running!.id, nap.id);
+    expect(running.plannedMinutes, 20);
   });
 }

@@ -2,11 +2,22 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
-import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'package:sheket/core/error_log.dart';
 import 'package:sheket/data/night_repository.dart';
+
+/// An in-memory [PurgeMarker] so each test gets its own, instead of sharing
+/// the real `SharedPreferences` singleton with every other test in the file.
+class FakePurgeMarker implements PurgeMarker {
+  bool _written = false;
+
+  @override
+  Future<bool> read() async => _written;
+
+  @override
+  Future<void> write() async => _written = true;
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -19,6 +30,7 @@ void main() {
   late Database db;
   late ErrorLog previousLog;
   late Directory logDir;
+  late FakePurgeMarker marker;
 
   Future<int> insertNight({
     required String sleepDate,
@@ -48,7 +60,7 @@ void main() {
   }
 
   setUp(() async {
-    SharedPreferences.setMockInitialValues({});
+    marker = FakePurgeMarker();
     SheketDatabase.forget();
     dbPath = p.join(await getDatabasesPath(), 'sheket.db');
     if (await File(dbPath).exists()) await File(dbPath).delete();
@@ -72,7 +84,7 @@ void main() {
     final end = start.add(const Duration(hours: 1));
     final id = await insertNight(sleepDate: '2026-11-20', start: start, end: end);
 
-    await purgeMiddayNightsFromDb(db);
+    await purgeMiddayNightsFromDb(db, marker: marker);
 
     expect(await db.query('nights', where: 'id = ?', whereArgs: [id]), isEmpty);
     expect(await db.query('segments', where: 'night_id = ?', whereArgs: [id]), isEmpty);
@@ -90,7 +102,7 @@ void main() {
       corrected: true,
     );
 
-    await purgeMiddayNightsFromDb(db);
+    await purgeMiddayNightsFromDb(db, marker: marker);
 
     expect(await db.query('nights', where: 'id = ?', whereArgs: [id]), hasLength(1));
     expect(await db.query('segments', where: 'night_id = ?', whereArgs: [id]), hasLength(1));
@@ -106,7 +118,7 @@ void main() {
     final end = start.add(const Duration(hours: 8));
     final id = await insertNight(sleepDate: '2026-11-20', start: start, end: end);
 
-    await purgeMiddayNightsFromDb(db);
+    await purgeMiddayNightsFromDb(db, marker: marker);
 
     expect(await db.query('nights', where: 'id = ?', whereArgs: [id]), hasLength(1));
     expect(await db.query('segments', where: 'night_id = ?', whereArgs: [id]), hasLength(1));
@@ -118,11 +130,11 @@ void main() {
     final end = start.add(const Duration(hours: 1));
     final id = await insertNight(sleepDate: '2026-11-20', start: start, end: end);
 
-    await purgeMiddayNightsFromDb(db);
+    await purgeMiddayNightsFromDb(db, marker: marker);
     expect(await db.query('nights', where: 'id = ?', whereArgs: [id]), isEmpty);
     final linesAfterFirstRun = ErrorLog.instance.lines.length;
 
-    await purgeMiddayNightsFromDb(db);
+    await purgeMiddayNightsFromDb(db, marker: marker);
     expect(ErrorLog.instance.lines.length, linesAfterFirstRun);
   });
 }
