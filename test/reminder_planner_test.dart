@@ -472,6 +472,56 @@ void main() {
     }
   });
 
+  test('a night ending before midnight defers its summary to the next morning bracket', () async {
+    _mockNotificationChannel();
+    final day = DateTime.now().add(const Duration(days: 2));
+    final sleepDay = DateTime(day.year, day.month, day.day - 1);
+    final repository = InMemoryNightRepository();
+    final end = DateTime(sleepDay.year, sleepDay.month, sleepDay.day, 23, 58);
+    await repository.upsertNight(
+      start: DateTime(sleepDay.year, sleepDay.month, sleepDay.day, 22),
+      end: end,
+      awakenings: 0,
+    );
+    final now = DateTime(day.year, day.month, day.day, 0, 5);
+    final planner = await makePlanner(repository, now: now);
+    await planner.rearmMorning();
+
+    final time = (await planner.status(morning: true)).time;
+    final bracketStart = DateTime(day.year, day.month, day.day, 5);
+    expect(time, bracketStart);
+    final rawTarget = end.toUtc().add(const Duration(minutes: 20));
+    expect(
+      ErrorLog.instance.lines,
+      contains(contains('reminder.morning_deferred from=$rawTarget to=$bracketStart')),
+    );
+  });
+
+  test('a night ending just before the bracket is deferred to the bracket start', () async {
+    _mockNotificationChannel();
+    final day = DateTime.now().add(const Duration(days: 2));
+    final sleepDay = DateTime(day.year, day.month, day.day - 1);
+    final repository = InMemoryNightRepository();
+    final end = DateTime(day.year, day.month, day.day, 4, 30);
+    await repository.upsertNight(
+      start: DateTime(sleepDay.year, sleepDay.month, sleepDay.day, 21),
+      end: end,
+      awakenings: 0,
+    );
+    final now = DateTime(day.year, day.month, day.day, 4, 35);
+    final planner = await makePlanner(repository, now: now);
+    await planner.rearmMorning();
+
+    final time = (await planner.status(morning: true)).time;
+    final bracketStart = DateTime(day.year, day.month, day.day, 5);
+    expect(time, bracketStart);
+    final rawTarget = end.toUtc().add(const Duration(minutes: 20));
+    expect(
+      ErrorLog.instance.lines,
+      contains(contains('reminder.morning_deferred from=$rawTarget to=$bracketStart')),
+    );
+  });
+
   test('a snooze cannot land beyond the sleep window', () async {
     final calls = _mockNotificationChannel();
     final prefs = await SharedPreferences.getInstance();

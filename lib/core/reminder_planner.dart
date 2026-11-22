@@ -167,6 +167,8 @@ class ReminderPlanner {
   static const eveningLeadTime = Duration(minutes: 30);
   static const snoozeDuration = Duration(minutes: 15);
   static const morningDelay = Duration(minutes: 20);
+  static const morningBracketStart = Duration(hours: 5);
+  static const morningBracketEnd = Duration(hours: 12);
   static const lookbackDays = bedtimeLookbackDays;
   static const minNightsForLearning = minNightsForBedtime;
 
@@ -644,9 +646,16 @@ class ReminderPlanner {
     }
     // A user correction or end offset can put the saved end after the observed
     // unlock. A completed screen-event window already establishes the wake.
-    final target = (observedUnlock ? unlockAt : latest.endUtc).add(
+    final rawTarget = (observedUnlock ? unlockAt : latest.endUtc).add(
       morningDelay,
     );
+    final target = _clampToMorningBracket(rawTarget);
+    if (target != rawTarget) {
+      ErrorLog.instance.trace(
+        'reminder.morning_deferred',
+        'from=$rawTarget to=$target',
+      );
+    }
     final body = ReminderCopy.morningBody(latest.duration, latest.awakenings);
     if (!target.isAfter(now.add(const Duration(seconds: 2)))) {
       if (!await _notificationsEnabled(_morningChannel)) {
@@ -675,6 +684,21 @@ class ReminderPlanner {
       }
     }
     await _prefs.setString(_lastMorningDateKey, dayKey);
+  }
+
+  // The morning summary is only ever delivered inside the 05:00-12:00 local
+  // bracket. A night that ends late (e.g. 23:58) would otherwise push its
+  // +20-minute target past midnight instead of into the next morning.
+  DateTime _clampToMorningBracket(DateTime target) {
+    final local = target.toLocal();
+    final day = DateTime(local.year, local.month, local.day);
+    final bracketStart = day.add(morningBracketStart);
+    final bracketEnd = day.add(morningBracketEnd);
+    if (local.isBefore(bracketStart)) return bracketStart;
+    if (!local.isBefore(bracketEnd)) {
+      return day.add(const Duration(days: 1)).add(morningBracketStart);
+    }
+    return target;
   }
 
   DateTime _yesterdayNoon(DateTime morning) =>
