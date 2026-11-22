@@ -1,13 +1,14 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'package:sheket/core/error_log.dart';
 import 'package:sheket/core/sensor_source.dart';
 import 'package:sheket/data/night_csv.dart';
 import 'package:sheket/data/night_repository.dart';
+
+import 'support/test_database.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -16,8 +17,7 @@ void main() {
     databaseFactory = databaseFactoryFfi;
   });
 
-  final openWithSchema = SheketDatabase.opener;
-  late String dbPath;
+  late TestDatabase testDb;
   late Directory logDir;
   late ErrorLog previousLog;
   late int opens;
@@ -25,13 +25,12 @@ void main() {
   List<String> reopenLines() => ErrorLog.instance.lines.where((line) => line.contains('db.reopen')).toList();
 
   setUp(() async {
-    dbPath = p.join(await getDatabasesPath(), 'sheket.db');
-    if (await File(dbPath).exists()) await File(dbPath).delete();
-    SheketDatabase.forget();
+    testDb = await TestDatabase.open('shared_database_test');
+    final openAtPath = testDb.opener;
     opens = 0;
     SheketDatabase.opener = () {
       opens++;
-      return openWithSchema();
+      return openAtPath();
     };
     logDir = await Directory.systemTemp.createTemp('shared_database_test');
     previousLog = ErrorLog.instance;
@@ -41,10 +40,7 @@ void main() {
   tearDown(() async {
     await ErrorLog.instance.flush();
     ErrorLog.instance = previousLog;
-    SheketDatabase.opener = openWithSchema;
-    await (await SheketDatabase.open()).close();
-    SheketDatabase.forget();
-    if (await File(dbPath).exists()) await File(dbPath).delete();
+    await testDb.dispose();
     await logDir.delete(recursive: true);
   });
 

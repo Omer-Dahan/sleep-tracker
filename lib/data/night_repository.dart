@@ -439,9 +439,20 @@ abstract class NightRepository {
 class SheketDatabase {
   SheketDatabase._();
 
-  /// Opens the file with the full schema. Tests swap it to count reopens.
+  /// Opens the file with the full schema. Tests swap it to count reopens
+  /// or to point at a path of their own.
   @visibleForTesting
   static Future<Database> Function() opener = _openWithSchema;
+
+  /// The opener used by [opener] before any test overrides it.
+  @visibleForTesting
+  static Future<Database> Function() get defaultOpener => _openWithSchema;
+
+  /// Builds an opener that opens the full schema at [path] instead of the
+  /// production `sheket.db` location, so each test can own its own file.
+  @visibleForTesting
+  static Future<Database> Function() openerAtPath(String path) =>
+      () => _openWithSchemaAtPath(path);
 
   static Future<Database>? _handle;
 
@@ -477,7 +488,10 @@ class SheketDatabase {
 
 Future<Database> _openWithSchema() async {
   final dir = await getDatabasesPath();
-  final path = p.join(dir, 'sheket.db');
+  return _openWithSchemaAtPath(p.join(dir, 'sheket.db'));
+}
+
+Future<Database> _openWithSchemaAtPath(String path) async {
   return openDatabase(
       path,
       version: 6,

@@ -1,11 +1,10 @@
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
-import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'package:sheket/core/nap.dart';
 import 'package:sheket/data/night_repository.dart';
+
+import 'support/test_database.dart';
 
 /// An in-memory [PurgeMarker] so each test gets its own, instead of sharing
 /// the real `SharedPreferences` singleton with every other test in the file.
@@ -26,18 +25,14 @@ void main() {
     databaseFactory = databaseFactoryFfi;
   });
 
-  late String dbPath;
+  late TestDatabase testDb;
 
   setUp(() async {
-    dbPath = p.join(await getDatabasesPath(), 'sheket.db');
-    if (await File(dbPath).exists()) await File(dbPath).delete();
-    SheketDatabase.forget();
+    testDb = await TestDatabase.open('nap_repository_test');
   });
 
   tearDown(() async {
-    await (await SheketDatabase.open()).close();
-    SheketDatabase.forget();
-    if (await File(dbPath).exists()) await File(dbPath).delete();
+    await testDb.dispose();
   });
 
   final start = DateTime.utc(2026, 11, 20, 14);

@@ -1,11 +1,12 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'package:sheket/core/error_log.dart';
 import 'package:sheket/data/night_repository.dart';
+
+import 'support/test_database.dart';
 
 /// An in-memory [PurgeMarker] so each test gets its own, instead of sharing
 /// the real `SharedPreferences` singleton with every other test in the file.
@@ -26,7 +27,7 @@ void main() {
     databaseFactory = databaseFactoryFfi;
   });
 
-  late String dbPath;
+  late TestDatabase testDb;
   late Database db;
   late ErrorLog previousLog;
   late Directory logDir;
@@ -61,9 +62,7 @@ void main() {
 
   setUp(() async {
     marker = FakePurgeMarker();
-    SheketDatabase.forget();
-    dbPath = p.join(await getDatabasesPath(), 'sheket.db');
-    if (await File(dbPath).exists()) await File(dbPath).delete();
+    testDb = await TestDatabase.open('night_purge_test');
     db = await SheketDatabase.open();
     logDir = await Directory.systemTemp.createTemp('night_purge_test');
     previousLog = ErrorLog.instance;
@@ -73,9 +72,7 @@ void main() {
   tearDown(() async {
     await ErrorLog.instance.flush();
     ErrorLog.instance = previousLog;
-    await db.close();
-    SheketDatabase.forget();
-    if (await File(dbPath).exists()) await File(dbPath).delete();
+    await testDb.dispose();
     await logDir.delete(recursive: true);
   });
 

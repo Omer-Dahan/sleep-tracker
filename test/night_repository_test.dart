@@ -1,8 +1,5 @@
-import 'dart:io';
-
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:path/path.dart' as p;
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'package:sheket/core/error_log.dart';
@@ -12,6 +9,8 @@ import 'package:sheket/core/sleep_algorithm.dart';
 import 'package:sheket/core/sleep_window_preference.dart';
 import 'package:sheket/core/usage_source.dart';
 import 'package:sheket/data/night_repository.dart';
+
+import 'support/test_database.dart';
 
 /// Returns exactly the events handed to it, filtered to the queried range,
 /// mirroring how [FakeUsageSource] and [PlatformUsageSource] behave.
@@ -43,22 +42,15 @@ void main() {
     databaseFactory = databaseFactoryFfi;
   });
 
-  late String dbPath;
+  late TestDatabase testDb;
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
-    dbPath = p.join(await getDatabasesPath(), 'sheket.db');
-    if (await File(dbPath).exists()) {
-      await File(dbPath).delete();
-    }
+    testDb = await TestDatabase.open('night_repository_test');
   });
 
   tearDown(() async {
-    final db = await openDatabase(dbPath);
-    await db.close();
-    if (await File(dbPath).exists()) {
-      await File(dbPath).delete();
-    }
+    await testDb.dispose();
   });
 
   for (final usePreference in [false, true]) {
@@ -382,7 +374,7 @@ void main() {
     'version 1 rows migrate to unique sleep dates with segments intact',
     () async {
       final db = await openDatabase(
-        dbPath,
+        testDb.path,
         version: 1,
         onCreate: (db, _) async {
           await db.execute(
