@@ -165,6 +165,9 @@ class ReminderPlanner {
 
   static const fallbackBedtime = Duration(hours: 22, minutes: 45);
   static const eveningLeadTime = Duration(minutes: 30);
+  // How long a detected window's end may lag behind `now` and still count
+  // as "the night is still running" rather than a stale, already-ended one.
+  static const _nightStillRunningSlack = Duration(minutes: 30);
   static const snoozeDuration = Duration(minutes: 15);
   static const morningDelay = Duration(minutes: 20);
   static const morningBracketStart = Duration(hours: 5);
@@ -720,6 +723,13 @@ class ReminderPlanner {
   Future<bool> _hasUsageAccess() async =>
       await _usageSource?.hasPermission() ?? false;
 
+  /// Whether there is real evidence that tonight's night has already begun:
+  /// a stored night or a detected screen-off window that actually starts at
+  /// or after [bedtime] (the evening floor) and is either still running or
+  /// ended only moments ago. A window that merely exists somewhere since
+  /// noon, or that ended hours before [now], is not such evidence; every
+  /// time a candidate is rejected on those grounds, a `reminder.evening_kept`
+  /// trace line records why.
   Future<bool> _nightStarted(DateTime bedtime, DateTime now) async {
     final local = bedtime.toLocal();
     final noon = DateTime(
@@ -729,28 +739,78 @@ class ReminderPlanner {
       12,
     );
     final night = await _nightRepository.nightForSleepDate(noon);
-    if (night != null && !night.startUtc.isAfter(now)) return true;
+    if (night != null) {
+      if (!night.startUtc.isAfter(now) &&
+          !night.startUtc.isBefore(bedtime) &&
+          withinStartBracket(night.startUtc.toLocal())) {
+        return true;
+      }
+      _traceEveningKept(
+        'stored_night_outside_bracket',
+        night.startUtc,
+        night.endUtc,
+      );
+    }
     if (_usageSource == null || !now.isAfter(noon)) return false;
     final events = await _usageSource.queryEvents(noon, now);
-    if (findSleepWindow(
-          events,
-          preferredWindow: SleepWindowPreference.read(_prefs),
-        ) !=
-        null) {
-      return true;
+    final window = findSleepWindow(
+      events,
+      preferredWindow: SleepWindowPreference.read(_prefs),
+    );
+    if (window != null) {
+      return _windowIsFreshEvidence(
+        window.start,
+        window.end,
+        stillOpen: false,
+        bedtime: bedtime,
+        now: now,
+      );
     }
-    var screenOff = false;
+    DateTime? offSince;
+    DateTime? offUntil;
     for (final event in events) {
-      if (!event.timestamp.isBefore(bedtime) && screenOff) return true;
       if (event.type == ScreenEventType.screenNonInteractive) {
-        if (!event.timestamp.isBefore(bedtime)) return true;
-        screenOff = true;
+        offSince = event.timestamp;
+        offUntil = null;
       } else if (event.type == ScreenEventType.screenInteractive ||
           event.type == ScreenEventType.deviceShutdown) {
-        screenOff = false;
+        if (offSince != null) offUntil = event.timestamp;
       }
     }
-    return screenOff && !now.isBefore(bedtime);
+    if (offSince == null) return false;
+    return _windowIsFreshEvidence(
+      offSince,
+      offUntil ?? now,
+      stillOpen: offUntil == null,
+      bedtime: bedtime,
+      now: now,
+    );
+  }
+
+  bool _windowIsFreshEvidence(
+    DateTime start,
+    DateTime end, {
+    required bool stillOpen,
+    required DateTime bedtime,
+    required DateTime now,
+  }) {
+    if (start.isBefore(bedtime)) {
+      _traceEveningKept('window_before_floor', start, end);
+      return false;
+    }
+    if (!stillOpen && now.difference(end) > _nightStillRunningSlack) {
+      _traceEveningKept('window_ended_earlier', start, end);
+      return false;
+    }
+    return true;
+  }
+
+  void _traceEveningKept(String reason, DateTime start, DateTime end) {
+    ErrorLog.instance.trace(
+      'reminder.evening_kept',
+      'reason=$reason start=${start.toIso8601String()} '
+          'end=${end.toIso8601String()}',
+    );
   }
 
   Future<void> planStillAwake() async {

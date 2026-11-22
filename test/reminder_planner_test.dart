@@ -760,6 +760,132 @@ void main() {
       );
     });
 
+    test('a stale midday gap does not cancel the evening reminder', () async {
+      usage.events.addAll([
+        ScreenEvent(
+          type: ScreenEventType.screenNonInteractive,
+          timestamp: DateTime(2026, 11, 19, 12, 3),
+        ),
+        ScreenEvent(
+          type: ScreenEventType.screenInteractive,
+          timestamp: DateTime(2026, 11, 19, 16),
+        ),
+      ]);
+      final planner = await makePlanner(
+        InMemoryNightRepository(),
+        now: DateTime(2026, 11, 19, 21, 57),
+        usageSource: usage,
+      );
+      await planner.scheduleEvening();
+      expect(
+        notifications.where(
+          (call) =>
+              call.method == 'cancel' &&
+              call.arguments['id'] == ReminderPlanner.eveningNotificationId,
+        ),
+        isEmpty,
+      );
+      expect(
+        ErrorLog.instance.lines,
+        anyElement(
+          allOf(
+            contains('reminder.evening_kept'),
+            contains('reason=window_before_floor'),
+          ),
+        ),
+      );
+    });
+
+    test('a genuine night in progress cancels the evening reminder', () async {
+      usage.events.add(
+        ScreenEvent(
+          type: ScreenEventType.screenNonInteractive,
+          timestamp: DateTime(2026, 11, 19, 23),
+        ),
+      );
+      final planner = await makePlanner(
+        InMemoryNightRepository(),
+        now: DateTime(2026, 11, 20, 2),
+        usageSource: usage,
+      );
+      await planner.scheduleEvening();
+      expect(
+        notifications.where(
+          (call) =>
+              call.method == 'cancel' &&
+              call.arguments['id'] == ReminderPlanner.eveningNotificationId,
+        ),
+        isNotEmpty,
+      );
+    });
+
+    test(
+      'a stored night starting midday does not cancel the evening reminder',
+      () async {
+        final repository = await _repositoryWithNights([
+          DateTime(2026, 11, 20, 12, 3),
+        ]);
+        final planner = await makePlanner(
+          repository,
+          now: DateTime(2026, 11, 20, 21, 57),
+        );
+        await planner.scheduleEvening();
+        expect(
+          notifications.where(
+            (call) =>
+                call.method == 'cancel' &&
+                call.arguments['id'] == ReminderPlanner.eveningNotificationId,
+          ),
+          isEmpty,
+        );
+        expect(
+          ErrorLog.instance.lines,
+          anyElement(
+            allOf(
+              contains('reminder.evening_kept'),
+              contains('reason=stored_night_outside_bracket'),
+            ),
+          ),
+        );
+      },
+    );
+
+    test('a window that ended hours ago does not cancel the evening reminder', () async {
+      usage.events.addAll([
+        ScreenEvent(
+          type: ScreenEventType.screenNonInteractive,
+          timestamp: DateTime(2026, 11, 19, 23),
+        ),
+        ScreenEvent(
+          type: ScreenEventType.screenInteractive,
+          timestamp: DateTime(2026, 11, 20, 2),
+        ),
+      ]);
+      final planner = await makePlanner(
+        InMemoryNightRepository(),
+        now: DateTime(2026, 11, 20, 5),
+        usageSource: usage,
+      );
+      await planner.scheduleEvening();
+      expect(
+        notifications.where(
+          (call) =>
+              call.method == 'cancel' &&
+              call.arguments['id'] == ReminderPlanner.eveningNotificationId,
+        ),
+        isEmpty,
+      );
+      expect(
+        ErrorLog.instance.lines,
+        anyElement(
+          allOf(
+            contains('reminder.evening_kept'),
+            contains('reason=window_ended_earlier'),
+          ),
+        ),
+      );
+    });
+
     test('missing night posts with the status-bar icon when the date has no row', () async {
       final at = DateTime(2026, 11, 19, 11);
       final planner = await makePlanner(InMemoryNightRepository(), now: at, usageSource: usage);
