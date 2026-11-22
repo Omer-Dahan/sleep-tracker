@@ -126,7 +126,11 @@ const _bedtimeLead = Duration(minutes: 60);
 final _startBracketBegin = _fallbackEarliestStart - _bedtimeLead;
 const _startBracketEnd = Duration(hours: 4);
 
-bool _withinStartBracket(DateTime local) {
+/// Whether a night may start at [local] (a local-time [DateTime]) at all,
+/// per the fixed sanity bracket above. Shared with the one-time purge of
+/// nights stored before this bracket existed, so the two rules can never
+/// drift apart.
+bool withinStartBracket(DateTime local) {
   final minutesOfDay = local.hour * 60 + local.minute;
   return minutesOfDay >= _startBracketBegin.inMinutes ||
       minutesOfDay < _startBracketEnd.inMinutes;
@@ -157,7 +161,7 @@ SleepWindow? findSleepWindow(
     }
 
     final local = candidate.start.toLocal();
-    if (!_withinStartBracket(local)) continue;
+    if (!withinStartBracket(local)) continue;
     final floor = DateTime(
       local.year,
       local.month,
@@ -172,7 +176,7 @@ SleepWindow? findSleepWindow(
           ? 'floor_at_or_after_end'
           : window.duration < _minSleepDuration
           ? 'trim_below_minimum'
-          : !_withinStartBracket(window.start.toLocal())
+          : !withinStartBracket(window.start.toLocal())
           ? 'trim_outside_start_hours'
           : null;
       if (reason != null) {

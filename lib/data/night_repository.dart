@@ -280,6 +280,13 @@ abstract class NightRepository {
     await prefs.setInt(_lastLocalDataPruneKey, nowUtc.millisecondsSinceEpoch);
   }
 
+  /// One-time cleanup of nights stored before the start bracket in
+  /// [withinStartBracket] existed: a night whose local start falls outside
+  /// it can no longer be produced by the detector, so it is not a real
+  /// night. Guarded by [purgeMiddayNightsMarkerKey], so it only does real
+  /// work once.
+  Future<void> purgeMiddayNights();
+
   /// Computes and persists sensor corroboration, via [corroborateNight],
   /// for every night whose start falls within the last [days] days.
   Future<void> backfillSensorCorroboration(
@@ -470,7 +477,7 @@ Future<Database> _openWithSchema() async {
   final path = p.join(dir, 'sheket.db');
   return openDatabase(
       path,
-      version: 5,
+      version: 6,
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) {
           await db.execute("ALTER TABLE nights ADD COLUMN sleep_date TEXT");
@@ -511,6 +518,7 @@ Future<Database> _openWithSchema() async {
         }
         if (oldVersion < 4) await _createNightBreaks(db);
         if (oldVersion < 5) await _createNaps(db);
+        if (oldVersion < 6) await _createStartUtcIndex(db);
       },
       onCreate: (db, version) async {
         await db.execute('''
@@ -538,9 +546,70 @@ Future<Database> _openWithSchema() async {
         ''');
         await _createNightBreaks(db);
         await _createNaps(db);
+        await _createStartUtcIndex(db);
       },
     );
 }
+
+/// Marker set once [purgeMiddayNightsFromDb] has deleted (or inspected and kept)
+/// every night that predates the start bracket in [withinStartBracket]. A
+/// crash mid-purge leaves this unset, so the next launch retries.
+const purgeMiddayNightsMarkerKey = 'purge_midday_nights_v1';
+
+/// A night whose local start falls outside [withinStartBracket], or whose
+/// duration exceeds 14 hours, cannot be a real night under today's detector
+/// and predates this bracket. Deletes every such night (and its segments and
+/// `night_breaks` rows) in one transaction, except a night the user
+/// corrected by hand, which is kept and traced as `night.purge_skipped`.
+///
+/// Guarded by [purgeMiddayNightsMarkerKey] so the one indexed read of
+/// `nights.start_utc` this needs happens once ever, not on every open; the
+/// marker is only set after the delete transaction commits.
+Future<void> purgeMiddayNightsFromDb(Database db) async {
+  final prefs = await SharedPreferences.getInstance();
+  if (prefs.getBool(purgeMiddayNightsMarkerKey) ?? false) return;
+
+  final rows = await db.query(
+    'nights',
+    columns: ['id', 'sleep_date', 'start_utc', 'end_utc', 'corrected'],
+    orderBy: 'start_utc',
+  );
+
+  final toDelete = <int>[];
+  final purgedDates = <String>[];
+  for (final row in rows) {
+    final startUtc = DateTime.fromMillisecondsSinceEpoch(row['start_utc']! as int, isUtc: true);
+    final endUtc = DateTime.fromMillisecondsSinceEpoch(row['end_utc']! as int, isUtc: true);
+    final isMidday = !withinStartBracket(startUtc.toLocal()) ||
+        endUtc.difference(startUtc) > const Duration(hours: 14);
+    if (!isMidday) continue;
+
+    final id = row['id']! as int;
+    if ((row['corrected']! as int) != 0) {
+      ErrorLog.instance.trace('night.purge_skipped', 'id=$id');
+      continue;
+    }
+    toDelete.add(id);
+    purgedDates.add(row['sleep_date']! as String);
+  }
+
+  if (toDelete.isNotEmpty) {
+    final placeholders = List.filled(toDelete.length, '?').join(',');
+    await db.transaction((txn) async {
+      await txn.delete('segments', where: 'night_id IN ($placeholders)', whereArgs: toDelete);
+      await txn.delete('night_breaks', where: 'night_id IN ($placeholders)', whereArgs: toDelete);
+      await txn.delete('nights', where: 'id IN ($placeholders)', whereArgs: toDelete);
+    });
+  }
+  ErrorLog.instance.trace('night.purge', 'count=${toDelete.length} dates=${purgedDates.join(',')}');
+
+  await prefs.setBool(purgeMiddayNightsMarkerKey, true);
+}
+
+/// Lets [SqfliteNightRepository.purgeMiddayNights] read every night's start
+/// time without a full table scan.
+Future<void> _createStartUtcIndex(Database db) =>
+    db.execute('CREATE INDEX IF NOT EXISTS nights_start_utc ON nights(start_utc)');
 
 Future<void> _createNightBreaks(Database db) => db.execute('''
   CREATE TABLE night_breaks (
@@ -795,6 +864,10 @@ class SqfliteNightRepository extends NightRepository {
   );
 
   @override
+  Future<void> purgeMiddayNights() =>
+      _run('purgeMiddayNights', (db) => purgeMiddayNightsFromDb(db));
+
+  @override
   Future<Night> upsertNight({
     required DateTime start,
     required DateTime end,
@@ -1019,6 +1092,11 @@ class InMemoryNightRepository extends NightRepository {
   Future<void> deleteOrphanSegments() async {
     final liveIds = _nights.map((n) => n.id).toSet();
     _segmentsByNightId.removeWhere((id, _) => !liveIds.contains(id));
+  }
+
+  @override
+  Future<void> purgeMiddayNights() async {
+    // Only ever seeded with nights the detector could have produced today.
   }
 }
 

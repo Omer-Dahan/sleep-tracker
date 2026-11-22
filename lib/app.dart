@@ -350,6 +350,7 @@ class _NavShellState extends State<_NavShell>
         now: widget.now(),
       );
       unawaited(widget.nightRepository.pruneLocalData());
+      unawaited(widget.nightRepository.purgeMiddayNights());
       unawaited(ScanClock.record());
     }
     if (!mounted) return;

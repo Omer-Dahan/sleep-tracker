@@ -86,7 +86,7 @@ void main() {
     final migrated = SqfliteNightRepository();
     expect((await migrated.latestNight())!.id, id);
     expect(await migrated.segmentsForNight(id), hasLength(1));
-    expect(await (await SheketDatabase.open()).getVersion(), 5);
+    expect(await (await SheketDatabase.open()).getVersion(), 6);
 
     final pause = NightBreak(
       startUtc: DateTime(2026, 11, 15, 5, 30).toUtc(),
