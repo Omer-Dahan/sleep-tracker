@@ -118,6 +118,20 @@ List<({SleepWindow window, DateTime? awakeSince})> _rawSegments(
 const _fallbackEarliestStart = Duration(hours: 21);
 const _bedtimeLead = Duration(minutes: 60);
 
+/// A night may only start in this stretch of the day: from the fallback
+/// bedtime floor's lead-in through the morning cut. A gap outside it is
+/// never a night, no matter how long it is or what the learned bedtime is —
+/// the bracket is a fixed sanity check, independent of [findSleepWindow]'s
+/// per-night floor.
+final _startBracketBegin = _fallbackEarliestStart - _bedtimeLead;
+const _startBracketEnd = Duration(hours: 4);
+
+bool _withinStartBracket(DateTime local) {
+  final minutesOfDay = local.hour * 60 + local.minute;
+  return minutesOfDay >= _startBracketBegin.inMinutes ||
+      minutesOfDay < _startBracketEnd.inMinutes;
+}
+
 /// Finds the longest overnight screen-off window that still spans at least
 /// three hours after applying the bedtime floor.
 SleepWindow? findSleepWindow(
@@ -143,7 +157,7 @@ SleepWindow? findSleepWindow(
     }
 
     final local = candidate.start.toLocal();
-    if (local.hour >= 4 && local.hour < 12) continue;
+    if (!_withinStartBracket(local)) continue;
     final floor = DateTime(
       local.year,
       local.month,
@@ -158,15 +172,21 @@ SleepWindow? findSleepWindow(
           ? 'floor_at_or_after_end'
           : window.duration < _minSleepDuration
           ? 'trim_below_minimum'
-          : window.start.toLocal().hour >= 4 && window.start.toLocal().hour < 12
+          : !_withinStartBracket(window.start.toLocal())
           ? 'trim_outside_start_hours'
           : null;
       if (reason != null) {
         ErrorLog.instance.trace(
           'sleep.start.floor_skipped',
           'start=${local.toIso8601String()} floor=${floor.toIso8601String()} '
-              'reason=$reason',
+              'rejected=${reason != 'trim_outside_start_hours'} reason=$reason',
         );
+        // floor_at_or_after_end / trim_below_minimum mean the candidate is
+        // not a night at all. trim_outside_start_hours means only the
+        // *trim* landed somewhere nonsensical (e.g. a brief morning
+        // awakening) — the already start-bracket-checked raw candidate is
+        // still a real night, so fall back to it instead of dropping it.
+        if (reason != 'trim_outside_start_hours') continue;
         window = candidate;
       }
     }

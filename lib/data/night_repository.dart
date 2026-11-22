@@ -327,7 +327,9 @@ abstract class NightRepository {
   }
 
   /// Reads [lookbackDays] of usage events day by day, runs [findSleepWindow]
-  /// on each day, and upserts whatever nights are found.
+  /// on each day that has no stored night yet, and upserts whatever nights
+  /// are found. A day that already has a stored night is left untouched:
+  /// the detector never re-runs on it, so a later scan cannot overwrite it.
   Future<void> syncFromUsageSource(
     UsageSource source, {
     int lookbackDays = 30,
@@ -344,9 +346,14 @@ abstract class NightRepository {
     final localNow = (now ?? DateTime.now()).toLocal();
     final today = DateTime(localNow.year, localNow.month, localNow.day);
 
+    var skippedExisting = 0;
     for (var i = lookbackDays; i >= 0; i--) {
       final dayStart = DateTime(today.year, today.month, today.day - i, 12);
       final dayEnd = DateTime(today.year, today.month, today.day - i + 1, 12);
+      if (await nightForSleepDate(dayStart) != null) {
+        skippedExisting++;
+        continue;
+      }
       final events = await source.queryEvents(dayStart, dayEnd);
       if (events.isEmpty) continue;
 
@@ -405,6 +412,10 @@ abstract class NightRepository {
         overwriteCorrected: false,
       );
     }
+    ErrorLog.instance.trace(
+      'sync.existing_nights_skipped',
+      'count=$skippedExisting',
+    );
   }
 }
 

@@ -235,7 +235,7 @@ void main() {
   });
 
   test(
-    'learned shifts apply once to future predictions and never invert a night',
+    'a learned shift applies once; a stored night is not re-processed by a later scan',
     () async {
       final now = DateTime.now();
       final start = DateTime(now.year, now.month, now.day - 1, 23);
@@ -251,12 +251,35 @@ void main() {
       await prefs.setInt('offset_start_minutes', 15);
       final repository = InMemoryNightRepository();
       await repository.syncFromUsageSource(source, lookbackDays: 1);
-      await repository.syncFromUsageSource(source, lookbackDays: 1);
-      expect(
-        (await repository.latestNight())!.startUtc,
-        start.add(const Duration(minutes: 15)).toUtc(),
-      );
+      final stored = (await repository.latestNight())!;
+      expect(stored.startUtc, start.add(const Duration(minutes: 15)).toUtc());
+
+      // A later scan must not touch a day that already has a stored night,
+      // even though the offset preference has since changed.
       await prefs.setInt('offset_start_minutes', 600);
+      await repository.syncFromUsageSource(source, lookbackDays: 1);
+      final unchanged = (await repository.latestNight())!;
+      expect(unchanged.startUtc, stored.startUtc);
+      expect(unchanged.endUtc, stored.endUtc);
+    },
+  );
+
+  test(
+    'an offset that would invert a brand-new night is guarded instead of stored inverted',
+    () async {
+      final now = DateTime.now();
+      final start = DateTime(now.year, now.month, now.day - 1, 23);
+      final end = DateTime(now.year, now.month, now.day, 6);
+      final source = _FixedUsageSource([
+        ScreenEvent(
+          type: ScreenEventType.screenNonInteractive,
+          timestamp: start,
+        ),
+        ScreenEvent(type: ScreenEventType.screenInteractive, timestamp: end),
+      ]);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt('offset_start_minutes', 600);
+      final repository = InMemoryNightRepository();
       await repository.syncFromUsageSource(source, lookbackDays: 1);
       final guarded = (await repository.latestNight())!;
       expect(guarded.startUtc, start.toUtc());
@@ -472,6 +495,44 @@ void main() {
       expect(fromFreshInstance.startUtc, correctedStart.toUtc());
       expect(fromFreshInstance.endUtc, correctedEnd.toUtc());
       expect(fromFreshInstance.awakenings, 3);
+    },
+  );
+
+  test(
+    'a stored night is not re-processed and stays unchanged after a later scan',
+    () async {
+      final now = DateTime.now();
+      final start = DateTime(now.year, now.month, now.day - 1, 23);
+      final end = DateTime(now.year, now.month, now.day, 6);
+      final source = _FixedUsageSource([
+        ScreenEvent(
+          type: ScreenEventType.screenNonInteractive,
+          timestamp: start,
+        ),
+        ScreenEvent(type: ScreenEventType.screenInteractive, timestamp: end),
+      ]);
+      for (final repository in [
+        SqfliteNightRepository(),
+        InMemoryNightRepository(),
+      ]) {
+        await repository.syncFromUsageSource(source, lookbackDays: 1);
+        final stored = (await repository.latestNight())!;
+        final queriesBeforeRescan = source.queries.length;
+
+        await repository.syncFromUsageSource(source, lookbackDays: 1);
+
+        // Only the still-empty day gets queried again; the day the stored
+        // night belongs to is skipped before the detector ever runs.
+        expect(source.queries.length, queriesBeforeRescan + 1);
+        expect(
+          ErrorLog.instance.lines,
+          contains(endsWith('sync.existing_nights_skipped count=1')),
+        );
+        final afterRescan = (await repository.latestNight())!;
+        expect(afterRescan.id, stored.id);
+        expect(afterRescan.startUtc, stored.startUtc);
+        expect(afterRescan.endUtc, stored.endUtc);
+      }
     },
   );
 

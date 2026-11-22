@@ -106,24 +106,50 @@ void main() {
       expect(window.segments.single.start, window.start);
     });
 
-    test('keeps the original night when the floor leaves under three hours', () {
+    test('drops the candidate instead of keeping it raw when the floor leaves under three hours', () {
       final end = DateTime(2026, 1, 1, 23, 15);
-      final window = findSleepWindow([_off(earlyOff), _on(end)])!;
+      final window = findSleepWindow([_off(earlyOff), _on(end)]);
 
-      expect(window.start, earlyOff);
-      expect(window.end, end);
-      expect(window.segments.single.start, earlyOff);
+      expect(window, isNull);
       expect(
         ErrorLog.instance.lines.last,
-        endsWith('reason=trim_below_minimum'),
+        endsWith('rejected=true reason=trim_below_minimum'),
       );
 
       final laterFloor = findSleepWindow(
         [_off(earlyOff), _on(end)],
         learnedBedtime: const Duration(hours: 25),
-      )!;
-      expect(laterFloor.start, earlyOff);
-      expect(ErrorLog.instance.lines.last, endsWith('reason=floor_at_or_after_end'));
+      );
+      expect(laterFloor, isNull);
+      expect(
+        ErrorLog.instance.lines.last,
+        endsWith('rejected=true reason=floor_at_or_after_end'),
+      );
+    });
+
+    test('a midday gap with no other candidate stores no night', () {
+      final start = DateTime(2026, 11, 20, 12, 3);
+      final end = DateTime(2026, 11, 20, 18, 0);
+      final window = findSleepWindow([_off(start), _on(end)]);
+
+      expect(window, isNull);
+    });
+
+    test('a real night still wins over an earlier midday gap on the same day', () {
+      final middayStart = DateTime(2026, 11, 20, 12, 3);
+      final middayEnd = DateTime(2026, 11, 20, 16, 0);
+      final nightStart = DateTime(2026, 11, 20, 23, 0);
+      final nightEnd = DateTime(2026, 11, 21, 7, 0);
+
+      final window = findSleepWindow([
+        _off(middayStart),
+        _on(middayEnd),
+        _off(nightStart),
+        _on(nightEnd),
+      ])!;
+
+      expect(window.start, nightStart);
+      expect(window.end, nightEnd);
     });
 
     test('trims a 20:00 gap to 22:30 with three prior nights', () {
