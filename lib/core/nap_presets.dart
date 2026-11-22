@@ -47,6 +47,33 @@ bool isValidNapPresetMinutes(int minutes) =>
     minutes <= napPresetMaxMinutes &&
     minutes % napPresetMinuteStep == 0;
 
+/// The single key shared by the nap tab (the last chip picked) and the
+/// Settings row (the default duration), so changing one is visible in the
+/// other. Replaces the old per-screen `nap_default_minutes` key.
+const napLastMinutesKey = 'nap_last_minutes';
+const _legacyNapDefaultMinutesKey = 'nap_default_minutes';
+
+/// Reads [napLastMinutesKey], migrating once from the legacy
+/// `nap_default_minutes` key and guarding against a stored value outside
+/// the allowed range (falls back to the first default preset and traces
+/// `nap.default_invalid`).
+Future<int> loadNapLastMinutes(SharedPreferences prefs) async {
+  if (!prefs.containsKey(napLastMinutesKey)) {
+    final legacy = prefs.getInt(_legacyNapDefaultMinutesKey);
+    if (legacy != null) {
+      await prefs.setInt(napLastMinutesKey, legacy);
+      await prefs.remove(_legacyNapDefaultMinutesKey);
+    }
+  }
+  final stored = prefs.getInt(napLastMinutesKey);
+  if (stored == null) return defaultNapPresets.first.minutes;
+  if (!isValidNapPresetMinutes(stored)) {
+    ErrorLog.instance.trace('nap.default_invalid', 'minutes=$stored');
+    return defaultNapPresets.first.minutes;
+  }
+  return stored;
+}
+
 bool isValidNapPresetName(String name) =>
     name.isNotEmpty && name.length <= napPresetMaxNameLength;
 

@@ -12,8 +12,6 @@ import '../../data/night_repository.dart';
 import '../strings.dart';
 import '../theme/tokens.dart';
 
-const _napLastMinutesKey = 'nap_last_minutes';
-
 /// Keeps every [Nap] in memory, for the seeded demo build and for tests
 /// that build [NapScreen] (or the whole app shell) without a real database.
 class InMemoryNapRepository extends NapRepository {
@@ -172,7 +170,21 @@ class _NapScreenState extends State<NapScreen> with WidgetsBindingObserver {
     if (state == AppLifecycleState.resumed) {
       _reconcileExternally();
       _refreshFullScreenState();
+      _refreshLastMinutes();
     }
+  }
+
+  /// Picks up a duration changed from Settings while this screen was in the
+  /// background, so the two never disagree without needing a restart.
+  Future<void> _refreshLastMinutes() async {
+    final prefs = await SharedPreferences.getInstance();
+    final lastMinutes = await loadNapLastMinutes(prefs);
+    if (!mounted) return;
+    setState(() {
+      _minutes = _presets.any((p) => p.minutes == lastMinutes)
+          ? lastMinutes
+          : _presets.first.minutes;
+    });
   }
 
   /// Re-checks `fullScreenAllowed` from the native side, used both to keep
@@ -239,7 +251,7 @@ class _NapScreenState extends State<NapScreen> with WidgetsBindingObserver {
 
   Future<void> _load() async {
     final prefs = await SharedPreferences.getInstance();
-    final saved = prefs.getInt(_napLastMinutesKey);
+    final saved = await loadNapLastMinutes(prefs);
     final presets = await NapPresetStore.load(prefs);
     await widget.repository.pendingNapThatDied(now: widget.now());
     var running = await widget.repository.runningNap();
@@ -255,9 +267,7 @@ class _NapScreenState extends State<NapScreen> with WidgetsBindingObserver {
     if (!mounted) return;
     setState(() {
       _presets = presets;
-      _minutes = (saved != null && presets.any((p) => p.minutes == saved))
-          ? saved
-          : presets.first.minutes;
+      _minutes = presets.any((p) => p.minutes == saved) ? saved : presets.first.minutes;
       _running = running;
       _recent = recent;
       _fullScreenAllowed = fullScreenAllowed;
@@ -431,7 +441,7 @@ class _NapScreenState extends State<NapScreen> with WidgetsBindingObserver {
   Future<void> _selectPreset(int minutes) async {
     setState(() => _minutes = minutes);
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt(_napLastMinutesKey, minutes);
+    await prefs.setInt(napLastMinutesKey, minutes);
   }
 
   Future<void> _start() async {

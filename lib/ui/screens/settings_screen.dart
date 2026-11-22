@@ -123,7 +123,6 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
 
   static const _napTimerChannel = MethodChannel('sheket/nap_timer');
   static const _napTestTimeout = Duration(seconds: 4);
-  static const _napDefaultMinutesKey = 'nap_default_minutes';
   static const _napEscalatingSoundKey = 'nap_escalating_sound';
   int _napDefaultMinutes = defaultNapPresets[1].minutes;
   bool _napEscalatingSound = true;
@@ -166,13 +165,11 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
 
   Future<void> _loadNapPreferences() async {
     final prefs = await SharedPreferences.getInstance();
-    final minutes = prefs.getInt(_napDefaultMinutesKey);
+    final minutes = await loadNapLastMinutes(prefs);
     final escalating = prefs.getBool(_napEscalatingSoundKey);
     if (!mounted) return;
     setState(() {
-      if (minutes != null && isValidNapPresetMinutes(minutes)) {
-        _napDefaultMinutes = minutes;
-      }
+      _napDefaultMinutes = minutes;
       if (escalating != null) _napEscalatingSound = escalating;
     });
   }
@@ -192,7 +189,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       napPresetMaxMinutes,
     );
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt(_napDefaultMinutesKey, minutes);
+    await prefs.setInt(napLastMinutesKey, minutes);
     if (mounted) setState(() => _napDefaultMinutes = minutes);
   }
 
@@ -408,6 +405,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       _checkHealthWriteState();
       _syncHealthWritesIfEnabled();
       _checkNapFullScreenState();
+      _loadNapPreferences();
     }
   }
 
