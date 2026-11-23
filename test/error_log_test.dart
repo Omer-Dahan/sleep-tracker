@@ -7,6 +7,7 @@ import 'package:sheket/core/error_log.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel('sheket/diagnostics-test');
+  const settingsChannel = MethodChannel('sheket/reminders-test');
   late Directory dir;
 
   setUp(() async {
@@ -15,6 +16,7 @@ void main() {
 
   tearDown(() async {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, null);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(settingsChannel, null);
     await dir.delete(recursive: true);
   });
 
@@ -22,6 +24,7 @@ void main() {
         directory: () async => dir,
         clock: () => DateTime(2026, 11, 16, 7, 42, 3, 118),
         diagnosticsChannel: channel,
+        settingsChannel: settingsChannel,
       );
 
   test('traces one millisecond-stamped line per step to the log file', () async {
@@ -72,5 +75,65 @@ void main() {
     final native = await files[1].readAsString();
     expect(native, contains('IllegalStateException: boom'));
     expect(native, contains('(unreadable: PlatformException(read_failed'));
+  });
+
+  test('export header starts with the app version and carries device and channel info', () async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      return switch (call.method) {
+        'appVersion' => '1.3.8+30',
+        _ => null,
+      };
+    });
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(settingsChannel, (call) async {
+      return switch (call.method) {
+        'notificationDiagnostics' => {
+            'androidRelease': '14',
+            'androidSdk': 34,
+            'manufacturer': 'Google',
+            'model': 'Pixel 7',
+            'notificationsEnabled': true,
+            'exactAlarmAllowed': true,
+            'fullScreenIntentAllowed': true,
+            'channels': {
+              'evening_reminder': 'high',
+              'wake_alarm': 'high',
+              'nap_alarm': 'blocked',
+            },
+          },
+        _ => null,
+      };
+    });
+    final log = newLog();
+
+    final header = await log.diagnosticsHeader();
+    final files = await log.exportFiles();
+    final native = await files[1].readAsString();
+
+    expect(header, startsWith('app 1.3.8+30'));
+    expect(header, contains('android 14 (API 34)'));
+    expect(header, contains('device Google Pixel 7'));
+    expect(header, contains('channel nap_alarm=blocked'));
+    expect(native, startsWith(header));
+  });
+
+  test('a failing native read yields unknown for every field and does not throw', () async {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+      throw PlatformException(code: 'unavailable');
+    });
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(settingsChannel, (call) async {
+      throw PlatformException(code: 'unavailable');
+    });
+    final log = newLog();
+
+    final header = await log.diagnosticsHeader();
+
+    expect(header, startsWith('app unknown'));
+    expect(header, contains('android unknown (API unknown)'));
+    expect(header, contains('device unknown unknown'));
+    expect(header, contains('channel evening_reminder=unknown'));
+    expect(header, contains('channel wake_alarm=unknown'));
+    expect(header, contains('channel nap_alarm=unknown'));
   });
 }

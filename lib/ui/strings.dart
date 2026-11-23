@@ -253,6 +253,9 @@ class AppStrings {
   static const settingsExportLog = 'ייצוא לוג';
   static const settingsExportLogShareText = 'לוג אבחון מהאפליקציה שקט';
   static const settingsExportLogFailed = 'ייצוא הלוג נכשל, נסו שוב';
+  static const settingsNotificationStateSection = 'מצב ההתראות';
+  static const settingsNotificationStateDetails = 'פרטים';
+  static const settingsNotificationStateCopied = 'הפרטים הועתקו';
 
   static const permissionTitle = 'גישה לנתוני שימוש';
   static const permissionBody =

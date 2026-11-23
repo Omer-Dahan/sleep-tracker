@@ -22,9 +22,11 @@ class ErrorLog {
     Future<Directory> Function()? directory,
     DateTime Function()? clock,
     MethodChannel diagnosticsChannel = const MethodChannel('sheket/diagnostics'),
+    MethodChannel settingsChannel = const MethodChannel('sheket/reminders'),
   })  : _directory = directory ?? getApplicationSupportDirectory,
         _clock = clock ?? DateTime.now,
-        _channel = diagnosticsChannel;
+        _channel = diagnosticsChannel,
+        _remindersChannel = settingsChannel;
 
   /// The app-wide log the sensor flow and the export action share.
   static ErrorLog instance = ErrorLog();
@@ -32,9 +34,12 @@ class ErrorLog {
   static const traceFileName = 'sheket_trace.log';
   static const nativeFileName = 'sheket_native_errors.txt';
 
+  static const _notificationChannelIds = ['evening_reminder', 'wake_alarm', 'nap_alarm'];
+
   final Future<Directory> Function() _directory;
   final DateTime Function() _clock;
   final MethodChannel _channel;
+  final MethodChannel _remindersChannel;
 
   final List<String> _lines = [];
   bool _loaded = false;
@@ -93,11 +98,59 @@ class ErrorLog {
   }
 
   Future<String> _nativeReport() async {
+    final header = await diagnosticsHeader();
     final crash = await _readNative('readNativeError');
     final caught = await _readNative('readErrorLog');
-    return '# Exported ${_stamp(_clock())}\n\n'
+    return '$header\n\n'
+        '# Exported ${_stamp(_clock())}\n\n'
         '## Last uncaught native crash\n${crash ?? '(none)'}\n\n'
         '## Caught native errors\n${caught ?? '(none)'}\n';
+  }
+
+  /// `app <version>`, `android <release> (API <sdk>)`, `device <make> <model>`,
+  /// the notification/alarm permission flags and one line per notification
+  /// channel's importance. A value that could not be read prints `unknown`
+  /// rather than a guess.
+  Future<String> diagnosticsHeader() async {
+    final version = await _readVersion();
+    final diagnostics = await _readNotificationDiagnostics();
+    String field(String key) {
+      final value = diagnostics?[key];
+      return value == null ? 'unknown' : value.toString();
+    }
+
+    final channels = diagnostics?['channels'];
+    String channelLine(String id) {
+      final importance = channels is Map ? channels[id] : null;
+      return 'channel $id=${importance == null ? 'unknown' : importance.toString()}';
+    }
+
+    return [
+      'app $version',
+      'android ${field('androidRelease')} (API ${field('androidSdk')})',
+      'device ${field('manufacturer')} ${field('model')}',
+      'notificationsEnabled=${field('notificationsEnabled')}',
+      'exactAlarmAllowed=${field('exactAlarmAllowed')}',
+      'fullScreenIntentAllowed=${field('fullScreenIntentAllowed')}',
+      for (final id in _notificationChannelIds) channelLine(id),
+    ].join('\n');
+  }
+
+  Future<String> _readVersion() async {
+    try {
+      final version = await _channel.invokeMethod<String>('appVersion');
+      return version == null || version.isEmpty ? 'unknown' : version;
+    } catch (_) {
+      return 'unknown';
+    }
+  }
+
+  Future<Map<Object?, Object?>?> _readNotificationDiagnostics() async {
+    try {
+      return await _remindersChannel.invokeMapMethod<Object?, Object?>('notificationDiagnostics');
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<String?> _readNative(String method) async {

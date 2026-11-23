@@ -119,6 +119,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   Timer? _sensorCorroborationWatchdog;
   String _appVersion = '1.0.0';
   Map<Object?, Object?>? _healthDiagnostics;
+  String? _notificationStateHeader;
   static const _diagnosticsChannel = MethodChannel('sheket/diagnostics');
 
   static const _napTimerChannel = MethodChannel('sheket/nap_timer');
@@ -147,6 +148,14 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     _loadSensorCorroborationState();
     _loadNapPreferences();
     _checkNapFullScreenState();
+    _loadNotificationStateHeader();
+  }
+
+  Future<void> _loadNotificationStateHeader() async {
+    final header = await ErrorLog.instance.diagnosticsHeader();
+    if (mounted) {
+      setState(() => _notificationStateHeader = header);
+    }
   }
 
   /// Mirrors the nap tab's standing row: checked on launch and again on
@@ -905,6 +914,40 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     return lines.isEmpty ? null : lines.join('\n');
   }
 
+  Future<void> _copyNotificationState(String header) async {
+    final messenger = ScaffoldMessenger.of(context);
+    await Clipboard.setData(ClipboardData(text: header));
+    if (mounted) {
+      messenger.showSnackBar(const SnackBar(content: Text(AppStrings.settingsNotificationStateCopied)));
+    }
+  }
+
+  Widget _notificationStateSection() {
+    final header = _notificationStateHeader;
+    return _SettingsSection(
+      title: AppStrings.settingsNotificationStateSection,
+      children: [
+        if (header != null)
+          Padding(
+            padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+            child: Text(
+              header,
+              style: TextStyle(
+                fontFamily: AppFonts.body,
+                fontSize: 12,
+                color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.5),
+              ),
+            ),
+          ),
+        _SettingsRow(
+          label: AppStrings.settingsNotificationStateDetails,
+          onTap: header == null ? null : () => _copyNotificationState(header),
+          trailing: const Icon(Icons.copy),
+        ),
+      ],
+    );
+  }
+
   Widget _napSection() {
     return _SettingsSection(
       title: AppStrings.settingsNapSection,
@@ -1105,6 +1148,8 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
             ),
             const SizedBox(height: AppSpacing.xxl),
             _napSection(),
+            const SizedBox(height: AppSpacing.xxl),
+            _notificationStateSection(),
             const SizedBox(height: AppSpacing.xxl),
             _SettingsSection(
               title: AppStrings.settingsDataSection,

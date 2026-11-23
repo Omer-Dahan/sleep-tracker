@@ -1,5 +1,7 @@
 package com.omer.sheket
 
+import android.app.AlarmManager
+import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -221,6 +223,15 @@ class MainActivity : FlutterActivity() {
             }
         }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "sheket/reminders").setMethodCallHandler { call, result ->
+            if (call.method == "notificationDiagnostics") {
+                try {
+                    result.success(notificationDiagnostics())
+                } catch (e: Exception) {
+                    NativeErrorLog.record(this, "MainActivity", e)
+                    result.error("diagnostics_failed", e.message, null)
+                }
+                return@setMethodCallHandler
+            }
             val appUri = Uri.fromParts("package", packageName, null)
             val intent = when (call.method) {
                 "openNotificationSettings" -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -340,6 +351,39 @@ class MainActivity : FlutterActivity() {
                 }
                 else -> result.notImplemented()
             }
+        }
+    }
+
+    private val notificationChannelIds = listOf("evening_reminder", "wake_alarm", "nap_alarm")
+
+    private fun notificationDiagnostics(): Map<String, Any?> {
+        val notifications = getSystemService(NotificationManager::class.java)
+        val alarms = getSystemService(AlarmManager::class.java)
+        val fullScreenAllowed = if (Build.VERSION.SDK_INT >= 34) notifications.canUseFullScreenIntent() else true
+        val exactAlarmAllowed = Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms()
+        val channels = notificationChannelIds.associateWith { channelImportance(notifications, it) }
+        return mapOf(
+            "androidRelease" to Build.VERSION.RELEASE,
+            "androidSdk" to Build.VERSION.SDK_INT,
+            "manufacturer" to Build.MANUFACTURER,
+            "model" to Build.MODEL,
+            "notificationsEnabled" to notifications.areNotificationsEnabled(),
+            "exactAlarmAllowed" to exactAlarmAllowed,
+            "fullScreenIntentAllowed" to fullScreenAllowed,
+            "channels" to channels,
+        )
+    }
+
+    private fun channelImportance(notifications: NotificationManager, channelId: String): String {
+        val channel = notifications.getNotificationChannel(channelId) ?: return "unknown"
+        return when (channel.importance) {
+            NotificationManager.IMPORTANCE_NONE -> "blocked"
+            NotificationManager.IMPORTANCE_MIN -> "min"
+            NotificationManager.IMPORTANCE_LOW -> "low"
+            NotificationManager.IMPORTANCE_DEFAULT -> "default"
+            NotificationManager.IMPORTANCE_HIGH -> "high"
+            NotificationManager.IMPORTANCE_MAX -> "max"
+            else -> "unknown"
         }
     }
 
