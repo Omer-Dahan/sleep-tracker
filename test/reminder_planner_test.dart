@@ -886,6 +886,147 @@ void main() {
       );
     });
 
+    test(
+      'a screen-off stretch starting two minutes before 23:30 keeps the evening reminder scheduled',
+      () async {
+        usage.events.add(
+          ScreenEvent(
+            type: ScreenEventType.screenNonInteractive,
+            timestamp: DateTime(2026, 11, 19, 23, 28),
+          ),
+        );
+        final planner = await makePlanner(
+          InMemoryNightRepository(),
+          now: DateTime(2026, 11, 19, 23, 30),
+          usageSource: usage,
+        );
+        await planner.scheduleEvening();
+        expect(
+          notifications.where(
+            (call) =>
+                call.method == 'cancel' &&
+                call.arguments['id'] == ReminderPlanner.eveningNotificationId,
+          ),
+          isEmpty,
+        );
+        expect(
+          ErrorLog.instance.lines,
+          anyElement(
+            allOf(
+              contains('reminder.evening_kept'),
+              contains('reason=window_too_young'),
+            ),
+          ),
+        );
+      },
+    );
+
+    test(
+      'the same screen-off stretch 40 minutes old cancels the evening reminder',
+      () async {
+        usage.events.add(
+          ScreenEvent(
+            type: ScreenEventType.screenNonInteractive,
+            timestamp: DateTime(2026, 11, 19, 23, 28),
+          ),
+        );
+        final planner = await makePlanner(
+          InMemoryNightRepository(),
+          now: DateTime(2026, 11, 20, 0, 8),
+          usageSource: usage,
+        );
+        await planner.scheduleEvening();
+        expect(
+          notifications.where(
+            (call) =>
+                call.method == 'cancel' &&
+                call.arguments['id'] == ReminderPlanner.eveningNotificationId,
+          ),
+          isNotEmpty,
+        );
+      },
+    );
+
+    test(
+      'a window that closed 40 minutes ago does not cancel the evening reminder',
+      () async {
+        usage.events.addAll([
+          ScreenEvent(
+            type: ScreenEventType.screenNonInteractive,
+            timestamp: DateTime(2026, 11, 19, 23),
+          ),
+          ScreenEvent(
+            type: ScreenEventType.screenInteractive,
+            timestamp: DateTime(2026, 11, 19, 23, 30),
+          ),
+        ]);
+        final planner = await makePlanner(
+          InMemoryNightRepository(),
+          now: DateTime(2026, 11, 20, 0, 10),
+          usageSource: usage,
+        );
+        await planner.scheduleEvening();
+        expect(
+          notifications.where(
+            (call) =>
+                call.method == 'cancel' &&
+                call.arguments['id'] == ReminderPlanner.eveningNotificationId,
+          ),
+          isEmpty,
+        );
+        expect(
+          ErrorLog.instance.lines,
+          anyElement(
+            allOf(
+              contains('reminder.evening_kept'),
+              contains('reason=window_ended_earlier'),
+            ),
+          ),
+        );
+      },
+    );
+
+    test(
+      'a reminder due in three minutes is kept even when a 40 minute old window is open',
+      () async {
+        usage.events.add(
+          ScreenEvent(
+            type: ScreenEventType.screenNonInteractive,
+            timestamp: DateTime(2026, 11, 19, 22, 20),
+          ),
+        );
+        final now = DateTime(2026, 11, 19, 23);
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setInt(
+          'reminder_schedule_time_${ReminderPlanner.eveningNotificationId}',
+          now.add(const Duration(minutes: 3)).millisecondsSinceEpoch,
+        );
+        final planner = await makePlanner(
+          InMemoryNightRepository(),
+          now: now,
+          usageSource: usage,
+        );
+        await planner.scheduleEvening();
+        expect(
+          notifications.where(
+            (call) =>
+                call.method == 'cancel' &&
+                call.arguments['id'] == ReminderPlanner.eveningNotificationId,
+          ),
+          isEmpty,
+        );
+        expect(
+          ErrorLog.instance.lines,
+          anyElement(
+            allOf(
+              contains('reminder.evening_kept'),
+              contains('reason=reminder_imminent'),
+            ),
+          ),
+        );
+      },
+    );
+
     test('missing night posts with the status-bar icon when the date has no row', () async {
       final at = DateTime(2026, 11, 19, 11);
       final planner = await makePlanner(InMemoryNightRepository(), now: at, usageSource: usage);

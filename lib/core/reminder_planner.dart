@@ -168,6 +168,13 @@ class ReminderPlanner {
   // How long a detected window's end may lag behind `now` and still count
   // as "the night is still running" rather than a stale, already-ended one.
   static const _nightStillRunningSlack = Duration(minutes: 30);
+  // A screen-off stretch younger than this is as likely to be a brief
+  // bedtime-adjacent off/on blip as an actual night starting; only a
+  // stretch that has run this long is trusted to cancel the reminder.
+  static const nightStartedMinAge = Duration(minutes: 30);
+  // The reminder the user is about to receive must never be taken away by
+  // a detector decision made in the last few minutes before it fires.
+  static const _reminderImminentGuard = Duration(minutes: 5);
   static const snoozeDuration = Duration(minutes: 15);
   static const morningDelay = Duration(minutes: 20);
   static const morningBracketStart = Duration(hours: 5);
@@ -579,7 +586,14 @@ class ReminderPlanner {
   Future<bool> _clearEveningIfNightStarted(DateTime floor, DateTime now) async {
     final key = sleepDateKey(now);
     if (_prefs.getString(_clearedEveningDateKey) == key) return true;
-    if (!await _nightStarted(floor, now)) return false;
+    if (!await _nightStarted(floor, now, requireMinAge: true)) return false;
+    if (await _reminderIsImminent(now)) {
+      ErrorLog.instance.trace(
+        'reminder.evening_kept',
+        'reason=reminder_imminent now=${now.toIso8601String()}',
+      );
+      return false;
+    }
     await _cancelEvening('night_started');
     await _prefs.setString(_clearedEveningDateKey, key);
     return true;
@@ -730,7 +744,11 @@ class ReminderPlanner {
   /// noon, or that ended hours before [now], is not such evidence; every
   /// time a candidate is rejected on those grounds, a `reminder.evening_kept`
   /// trace line records why.
-  Future<bool> _nightStarted(DateTime bedtime, DateTime now) async {
+  Future<bool> _nightStarted(
+    DateTime bedtime,
+    DateTime now, {
+    bool requireMinAge = false,
+  }) async {
     final local = bedtime.toLocal();
     final noon = DateTime(
       local.year,
@@ -764,6 +782,7 @@ class ReminderPlanner {
         stillOpen: false,
         bedtime: bedtime,
         now: now,
+        requireMinAge: requireMinAge,
       );
     }
     DateTime? offSince;
@@ -784,6 +803,7 @@ class ReminderPlanner {
       stillOpen: offUntil == null,
       bedtime: bedtime,
       now: now,
+      requireMinAge: requireMinAge,
     );
   }
 
@@ -793,9 +813,19 @@ class ReminderPlanner {
     required bool stillOpen,
     required DateTime bedtime,
     required DateTime now,
+    required bool requireMinAge,
   }) {
     if (start.isBefore(bedtime)) {
       _traceEveningKept('window_before_floor', start, end);
+      return false;
+    }
+    final age = now.difference(start);
+    if (requireMinAge && age < nightStartedMinAge) {
+      ErrorLog.instance.trace(
+        'reminder.evening_kept',
+        'reason=window_too_young start=${start.toIso8601String()} '
+            'end=${end.toIso8601String()} age=${age.inMinutes}m',
+      );
       return false;
     }
     if (!stillOpen && now.difference(end) > _nightStillRunningSlack) {
@@ -1030,6 +1060,17 @@ class ReminderPlanner {
   }
 
   static String _scheduleTimeKey(int id) => 'reminder_schedule_time_$id';
+
+  /// Whether the evening reminder is already due within
+  /// [_reminderImminentGuard]: once it's this close, a detector decision
+  /// must not take it away from the user.
+  Future<bool> _reminderIsImminent(DateTime now) async {
+    final scheduledMs = _prefs.getInt(_scheduleTimeKey(eveningNotificationId));
+    if (scheduledMs == null) return false;
+    final scheduled = DateTime.fromMillisecondsSinceEpoch(scheduledMs);
+    final until = scheduled.difference(now);
+    return !until.isNegative && until <= _reminderImminentGuard;
+  }
 
   Future<bool> _schedule(
     int id,
