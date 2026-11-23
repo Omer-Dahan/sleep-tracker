@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'package:sheket/core/error_log.dart';
 import 'package:sheket/core/models.dart';
+import 'package:sheket/core/sensor_source.dart';
 import 'package:sheket/core/usage_source.dart';
 import 'package:sheket/data/night_repository.dart';
 import 'package:sheket/ui/screens/nap_screen.dart';
@@ -11,6 +15,82 @@ import 'package:sheket/ui/screens/night_screen.dart';
 import 'package:sheket/ui/screens/today_screen.dart';
 import 'package:sheket/ui/strings.dart';
 import 'package:sheket/ui/theme/app_theme.dart';
+
+/// Wraps an [InMemoryNightRepository] so a test can stall or fail
+/// [latestNight] on demand, to observe the Today screen mid-reload. Its own
+/// [NightRepository.nightChanges] (not the delegate's) is what the screen
+/// listens to, since `upsertNight` re-fires it after delegating.
+class _FlakyNightRepository extends NightRepository {
+  _FlakyNightRepository(this._delegate);
+
+  final InMemoryNightRepository _delegate;
+
+  /// When set, [latestNight] waits for this to complete before resolving.
+  Completer<void>? stall;
+
+  /// When true, the next [latestNight] call throws instead of resolving.
+  bool failNext = false;
+
+  @override
+  Future<Night?> latestNight() async {
+    final pending = stall;
+    if (pending != null) await pending.future;
+    if (failNext) {
+      failNext = false;
+      throw StateError('simulated reload failure');
+    }
+    return _delegate.latestNight();
+  }
+
+  @override
+  Future<List<Night>> nightsSince(DateTime since) => _delegate.nightsSince(since);
+
+  @override
+  Future<Night> upsertNight({
+    required DateTime start,
+    required DateTime end,
+    required int awakenings,
+    List<NightSegment> segments = const [],
+    bool corrected = false,
+    bool overwriteCorrected = true,
+    int? nightId,
+  }) async {
+    final night = await _delegate.upsertNight(
+      start: start,
+      end: end,
+      awakenings: awakenings,
+      segments: segments,
+      corrected: corrected,
+      overwriteCorrected: overwriteCorrected,
+      nightId: nightId,
+    );
+    notifyNightChanged();
+    return night;
+  }
+
+  @override
+  Future<Night> addBreak(int nightId, NightBreak pause) => _delegate.addBreak(nightId, pause);
+
+  @override
+  Future<Night> removeBreak(int nightId, NightBreak pause) => _delegate.removeBreak(nightId, pause);
+
+  @override
+  Future<List<NightSegment>> segmentsForNight(int nightId) => _delegate.segmentsForNight(nightId);
+
+  @override
+  Future<void> applyCorroboration(int nightId, NightCorroboration corroboration) =>
+      _delegate.applyCorroboration(nightId, corroboration);
+
+  @override
+  Future<void> deleteSensorEventsBefore(DateTime cutoff) => _delegate.deleteSensorEventsBefore(cutoff);
+
+  @override
+  Future<void> deleteOrphanSegments() => _delegate.deleteOrphanSegments();
+
+  @override
+  Future<void> purgeMiddayNights({PurgeMarker marker = const SharedPreferencesPurgeMarker()}) =>
+      _delegate.purgeMiddayNights(marker: marker);
+}
 
 class _ThrowingUsageSource implements UsageSource {
   @override
@@ -341,6 +421,164 @@ void main() {
 
     expect(find.text(AppStrings.todaySleepDuration), findsOneWidget);
   });
+
+  testWidgets(
+    'a resumed lifecycle with a night written in the meantime renders the new hours without recreating the state',
+    (tester) async {
+      final repository = InMemoryNightRepository();
+      final today = DateTime.now();
+      final day = DateTime(today.year, today.month, today.day);
+      await repository.upsertNight(
+        start: day.subtract(const Duration(hours: 2, minutes: 20)),
+        end: day.add(const Duration(hours: 6, minutes: 52)),
+        awakenings: 0,
+      );
+
+      await tester.pumpWidget(_wrap(TodayScreen(repository: repository, usageSource: FakeUsageSource())));
+      await tester.pumpAndSettle();
+
+      final before = await repository.latestNight();
+      expect(find.text(_formatHoursMinutesForTest(before!.duration)), findsAtLeastNWidgets(1));
+      final stateBefore = tester.state(find.byType(TodayScreen));
+
+      await repository.upsertNight(
+        start: day.subtract(const Duration(hours: 2, minutes: 20)),
+        end: day.add(const Duration(hours: 4)),
+        awakenings: 0,
+      );
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+
+      final after = await repository.latestNight();
+      expect(after!.duration, isNot(before.duration));
+      expect(find.text(_formatHoursMinutesForTest(after.duration)), findsAtLeastNWidgets(1));
+      expect(find.text(_formatHoursMinutesForTest(before.duration)), findsNothing);
+      expect(tester.state(find.byType(TodayScreen)), same(stateBefore));
+    },
+  );
+
+  testWidgets(
+    'a night written while the screen is visible reloads once, not once per repository event',
+    (tester) async {
+      final repository = await _seededRepository();
+      await tester.pumpWidget(_wrap(TodayScreen(repository: repository, usageSource: FakeUsageSource())));
+      await tester.pumpAndSettle();
+
+      final linesBefore = ErrorLog.instance.lines.length;
+      final today = DateTime.now();
+      final day = DateTime(today.year, today.month, today.day);
+      final f1 = repository.upsertNight(
+        start: day.subtract(const Duration(hours: 2)),
+        end: day.add(const Duration(hours: 5)),
+        awakenings: 0,
+      );
+      final f2 = repository.upsertNight(
+        start: day.subtract(const Duration(hours: 2)),
+        end: day.add(const Duration(hours: 6)),
+        awakenings: 0,
+      );
+      final f3 = repository.upsertNight(
+        start: day.subtract(const Duration(hours: 2)),
+        end: day.add(const Duration(hours: 7)),
+        awakenings: 0,
+      );
+      await Future.wait([f1, f2, f3]);
+      await tester.pumpAndSettle();
+
+      final reloadLines = ErrorLog.instance.lines
+          .skip(linesBefore)
+          .where((line) => line.contains('today.reload') && line.contains('reason=night_written'))
+          .toList();
+      // Three writes land while the first reload they triggered is still in
+      // flight, so they collapse to that reload plus a single trailing one —
+      // never one reload per write.
+      expect(reloadLines.length, 2);
+
+      final after = await repository.latestNight();
+      expect(find.text(_formatHoursMinutesForTest(after!.duration)), findsAtLeastNWidgets(1));
+    },
+  );
+
+  testWidgets(
+    'an in-flight reload keeps the previous content and does not flash the spinner',
+    (tester) async {
+      final delegate = InMemoryNightRepository();
+      final today = DateTime.now();
+      final day = DateTime(today.year, today.month, today.day);
+      await delegate.upsertNight(
+        start: day.subtract(const Duration(hours: 2, minutes: 20)),
+        end: day.add(const Duration(hours: 6, minutes: 52)),
+        awakenings: 0,
+      );
+      final repository = _FlakyNightRepository(delegate);
+
+      await tester.pumpWidget(_wrap(TodayScreen(repository: repository, usageSource: FakeUsageSource())));
+      await tester.pumpAndSettle();
+
+      final before = await delegate.latestNight();
+      expect(find.text(_formatHoursMinutesForTest(before!.duration)), findsAtLeastNWidgets(1));
+
+      await delegate.upsertNight(
+        start: day.subtract(const Duration(hours: 2, minutes: 20)),
+        end: day.add(const Duration(hours: 4)),
+        awakenings: 0,
+      );
+      repository.stall = Completer<void>();
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.text(_formatHoursMinutesForTest(before.duration)), findsAtLeastNWidgets(1));
+
+      repository.stall!.complete();
+      await tester.pumpAndSettle();
+
+      final after = await delegate.latestNight();
+      expect(find.text(_formatHoursMinutesForTest(after!.duration)), findsAtLeastNWidgets(1));
+      expect(find.text(_formatHoursMinutesForTest(before.duration)), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'a failed reload keeps the previous content and traces the failure',
+    (tester) async {
+      final delegate = InMemoryNightRepository();
+      final today = DateTime.now();
+      final day = DateTime(today.year, today.month, today.day);
+      await delegate.upsertNight(
+        start: day.subtract(const Duration(hours: 2, minutes: 20)),
+        end: day.add(const Duration(hours: 6, minutes: 52)),
+        awakenings: 0,
+      );
+      final repository = _FlakyNightRepository(delegate);
+
+      await tester.pumpWidget(_wrap(TodayScreen(repository: repository, usageSource: FakeUsageSource())));
+      await tester.pumpAndSettle();
+
+      final before = await delegate.latestNight();
+      expect(find.text(_formatHoursMinutesForTest(before!.duration)), findsAtLeastNWidgets(1));
+
+      final linesBefore = ErrorLog.instance.lines.length;
+      repository.failNext = true;
+
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+
+      expect(find.text(_formatHoursMinutesForTest(before.duration)), findsAtLeastNWidgets(1));
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+
+      final failureLines = ErrorLog.instance.lines
+          .skip(linesBefore)
+          .where((line) => line.contains('today.reload_failed') && line.contains('reason=resumed'))
+          .toList();
+      expect(failureLines, isNotEmpty);
+    },
+  );
 
   group('normalizeBarHeight', () {
     test('equal values draw every present night at full height', () {

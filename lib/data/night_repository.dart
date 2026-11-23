@@ -200,8 +200,21 @@ int countAwakenings(List<ScreenEvent> events, SleepWindow window) {
 /// usage events via [findSleepWindow].
 abstract class NightRepository {
   final _correctionRevision = ValueNotifier(0);
+  final _nightRevision = ValueNotifier(0);
 
   Listenable get corrections => _correctionRevision;
+
+  /// Fires whenever a night is written: after [upsertNight] actually
+  /// persists (not when it short-circuits on an existing corrected night)
+  /// and after a sync that stored anything. Distinct from [corrections],
+  /// which only fires for a hand-made correction.
+  Listenable get nightChanges => _nightRevision;
+
+  /// Bumps [nightChanges]. Called by every [upsertNight] implementation once
+  /// it has actually persisted a night, and by callers (e.g. the app shell's
+  /// resume sync) that want listeners notified even when the widget tree
+  /// that will reload was recreated between the write and the notification.
+  void notifyNightChanged() => _nightRevision.value++;
 
   /// The most recently recorded night, or null if none exist yet.
   Future<Night?> latestNight();
@@ -932,6 +945,7 @@ class SqfliteNightRepository extends NightRepository {
       createdAt: DateTime.now().toUtc(),
     );
 
+    var persisted = false;
     final saved = await _run(
       'upsertNight',
       (db) => db.transaction<Night>((txn) async {
@@ -971,6 +985,7 @@ class SqfliteNightRepository extends NightRepository {
             'sleep_date': key,
           });
         }
+        persisted = true;
 
         for (final segment in segments) {
           await txn.insert('segments', {
@@ -984,6 +999,7 @@ class SqfliteNightRepository extends NightRepository {
       }),
     );
     if (corrected) _correctionRevision.value++;
+    if (persisted) notifyNightChanged();
     return saved;
   }
 }
@@ -1109,6 +1125,7 @@ class InMemoryNightRepository extends NightRepository {
     _sleepDates.putIfAbsent(night.id!, () => sleepDateKey(start));
     _segmentsByNightId[night.id!] = segments;
     if (corrected) _correctionRevision.value++;
+    notifyNightChanged();
     return night;
   }
 

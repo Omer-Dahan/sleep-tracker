@@ -279,6 +279,12 @@ class _NavShellState extends State<_NavShell>
             lookbackDays: 1,
             now: widget.now(),
           );
+          // syncFromUsageSource already fires nightChanges for every night it
+          // writes, but the Today screen that should reload may not have been
+          // listening yet if the widget tree was recreated between the write
+          // and now (e.g. a tab switch during the sync). Notify again so a
+          // freshly mounted screen's listener still sees it.
+          widget.nightRepository.notifyNightChanged();
         }
         final notifications = FlutterLocalNotificationsPlugin();
         await ReminderPlanner.initialize(notifications);

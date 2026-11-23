@@ -37,7 +37,7 @@ class TodayScreen extends StatefulWidget {
   State<TodayScreen> createState() => _TodayScreenState();
 }
 
-class _TodayScreenState extends State<TodayScreen> {
+class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
   late final NapRepository _napRepository = widget.napRepository ?? InMemoryNapRepository();
 
   Night? _night;
@@ -47,10 +47,15 @@ class _TodayScreenState extends State<TodayScreen> {
   Nap? _todayNap;
   bool _loading = true;
 
+  bool _reloadInFlight = false;
+  String? _pendingReloadReason;
+
   @override
   void initState() {
     super.initState();
-    widget.repository.corrections.addListener(_load);
+    WidgetsBinding.instance.addObserver(this);
+    widget.repository.corrections.addListener(_onCorrectionsChanged);
+    widget.repository.nightChanges.addListener(_onNightChanged);
     _load();
   }
 
@@ -58,16 +63,52 @@ class _TodayScreenState extends State<TodayScreen> {
   void didUpdateWidget(covariant TodayScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.repository != widget.repository) {
-      oldWidget.repository.corrections.removeListener(_load);
-      widget.repository.corrections.addListener(_load);
+      oldWidget.repository.corrections.removeListener(_onCorrectionsChanged);
+      oldWidget.repository.nightChanges.removeListener(_onNightChanged);
+      widget.repository.corrections.addListener(_onCorrectionsChanged);
+      widget.repository.nightChanges.addListener(_onNightChanged);
       _load();
     }
   }
 
   @override
   void dispose() {
-    widget.repository.corrections.removeListener(_load);
+    WidgetsBinding.instance.removeObserver(this);
+    widget.repository.corrections.removeListener(_onCorrectionsChanged);
+    widget.repository.nightChanges.removeListener(_onNightChanged);
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _reload('resumed');
+  }
+
+  void _onCorrectionsChanged() => _reload('correction');
+
+  void _onNightChanged() => _reload('night_written');
+
+  /// Triggers a reload for [reason], tracing it so a later report can tell
+  /// why. While one reload is already in flight, remembers the latest
+  /// reason instead of starting another, so a burst of events (e.g. a sync
+  /// that writes several nights) collapses into a single trailing reload.
+  void _reload(String reason) {
+    if (_reloadInFlight) {
+      _pendingReloadReason = reason;
+      return;
+    }
+    _reloadInFlight = true;
+    ErrorLog.instance.trace('today.reload', 'reason=$reason');
+    _load()
+        .catchError((Object error) {
+          ErrorLog.instance.trace('today.reload_failed', 'reason=$reason error=$error');
+        })
+        .whenComplete(() {
+          _reloadInFlight = false;
+          final pending = _pendingReloadReason;
+          _pendingReloadReason = null;
+          if (pending != null) _reload(pending);
+        });
   }
 
   Future<void> _load() async {
