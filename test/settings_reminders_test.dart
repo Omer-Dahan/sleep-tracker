@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -224,5 +226,114 @@ void main() {
         },
       );
     }
+  });
+
+  group('מצב ההתראות', () {
+    String encode(String reason, {DateTime? at, DateTime? next}) => jsonEncode({
+          'reason': reason,
+          'at': (at ?? DateTime.now()).toIso8601String(),
+          'next': next?.toIso8601String(),
+        });
+
+    Future<void> scrollTo(WidgetTester tester, Finder finder) async {
+      await tester.scrollUntilVisible(finder, 300, scrollable: find.byType(Scrollable).first);
+    }
+
+    testWidgets('a scheduled evening reminder renders its scheduled time', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({
+        'reminder_decision_1001': encode(
+          'scheduled',
+          next: DateTime(2026, 1, 1, 21, 30),
+        ),
+      });
+      await pumpSettings(tester);
+
+      final finder = find.textContaining('מתוזמן ל-21:30');
+      await scrollTo(tester, finder);
+      expect(finder, findsOneWidget);
+    });
+
+    testWidgets('a skipped reminder renders its Hebrew reason', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({
+        'reminder_decision_1001': encode('night_started'),
+      });
+      await pumpSettings(tester);
+
+      final finder = find.textContaining('בוטלה כי זוהתה תחילת שינה');
+      await scrollTo(tester, finder);
+      expect(finder, findsOneWidget);
+    });
+
+    testWidgets('an unrecognized reason prints verbatim instead of staying silent', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({
+        'reminder_decision_1006': encode('some_future_reason_xyz'),
+      });
+      await pumpSettings(tester);
+
+      final finder = find.textContaining('some_future_reason_xyz');
+      await scrollTo(tester, finder);
+      expect(finder, findsOneWidget);
+    });
+
+    testWidgets('resuming the app reloads the decision records', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({
+        'reminder_decision_1002': encode('disabled'),
+      });
+      await pumpSettings(tester);
+      final disabledFinder = find.textContaining('התזכורת כבויה בהגדרות');
+      await scrollTo(tester, disabledFinder);
+      expect(disabledFinder, findsOneWidget);
+
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(
+        'reminder_decision_1002',
+        encode('scheduled', next: DateTime(2026, 1, 1, 7, 45)),
+      );
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('התזכורת כבויה בהגדרות'), findsNothing);
+      final scheduledFinder = find.textContaining('מתוזמן ל-07:45');
+      await scrollTo(tester, scheduledFinder);
+      expect(scheduledFinder, findsOneWidget);
+    });
+
+    testWidgets('copying a row puts the exact decision record on the clipboard', (
+      tester,
+    ) async {
+      SharedPreferences.setMockInitialValues({
+        'reminder_decision_1005': encode(
+          'nightStarted',
+          next: null,
+        ),
+      });
+      await pumpSettings(tester);
+
+      String? copied;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String;
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+
+      final detailsButton = find.widgetWithText(TextButton, 'פרטים');
+      await scrollTo(tester, detailsButton);
+      await tap(tester, detailsButton.first);
+
+      expect(copied, isNotNull);
+      expect(copied, contains('id=1005'));
+      expect(copied, contains('reason=nightStarted'));
+      expect(copied, contains('next=-'));
+    });
   });
 }

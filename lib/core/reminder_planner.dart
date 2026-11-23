@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_timezone/flutter_timezone.dart';
@@ -48,6 +50,28 @@ enum ReminderState {
 typedef ReminderStatus = ({ReminderState state, DateTime? time});
 
 enum TestNotificationResult { sent, notificationsDisabled, failed }
+
+/// The last scheduling decision recorded for one reminder notification id:
+/// why it was scheduled or skipped ([reason]), when that decision was made
+/// ([at]), and the local time it was scheduled or shown for, if any ([next]).
+class ReminderDecision {
+  const ReminderDecision({
+    required this.id,
+    required this.reason,
+    required this.at,
+    this.next,
+  });
+
+  final int id;
+  final String reason;
+  final DateTime at;
+  final DateTime? next;
+
+  /// The raw record, for copying into a bug report.
+  String get rawText =>
+      'id=$id reason=$reason at=${at.toIso8601String()} '
+      'next=${next?.toIso8601String() ?? '-'}';
+}
 
 const _alarmChannel = MethodChannel('sheket/reminder_alarms');
 
@@ -152,6 +176,36 @@ class ReminderPlanner {
   static const morningNotificationId = 1002;
   static const snoozeNotificationId = 1003;
 
+  /// The reminders a last-decision record is kept for, and the order they
+  /// should be shown in Settings.
+  static const decisionNotificationIds = [
+    eveningNotificationId,
+    morningNotificationId,
+    stillAwakeNotificationId,
+    missingNightNotificationId,
+  ];
+  static const _decisionKeyPrefix = 'reminder_decision_';
+
+  /// Reads the last recorded decision for [id], or null if none was ever
+  /// persisted or the stored record is unreadable.
+  static ReminderDecision? readDecision(SharedPreferences prefs, int id) {
+    final raw = prefs.getString('$_decisionKeyPrefix$id');
+    if (raw == null) return null;
+    try {
+      final map = jsonDecode(raw) as Map<String, dynamic>;
+      return ReminderDecision(
+        id: id,
+        reason: map['reason'] as String,
+        at: DateTime.parse(map['at'] as String),
+        next: map['next'] == null
+            ? null
+            : DateTime.parse(map['next'] as String),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   static const _eveningEnabledKey = 'reminder_evening_enabled';
   static const _morningEnabledKey = 'reminder_morning_enabled';
   static const _lastMorningDateKey = 'reminder_last_morning_date';
@@ -252,7 +306,7 @@ class ReminderPlanner {
           await _planMorningSummary();
         } else {
           await _notifications.cancel(morningNotificationId);
-          _skip(morningNotificationId, 'disabled');
+          await _skip(morningNotificationId, 'disabled');
         }
         if (_usageSource != null) {
           await _planMorningCheck();
@@ -580,6 +634,7 @@ class ReminderPlanner {
     for (final id in [eveningNotificationId, snoozeNotificationId]) {
       await _notifications.cancel(id);
       ErrorLog.instance.trace('reminder.cancel', 'id=$id reason=$reason');
+      if (id == eveningNotificationId) await _recordDecision(id, reason);
     }
   }
 
@@ -686,6 +741,7 @@ class ReminderPlanner {
         const NotificationDetails(android: _morningChannel),
       );
       ErrorLog.instance.trace('reminder.show', 'id=$id local=${_now()}');
+      await _recordDecision(id, 'sent', next: _now());
     } else {
       final blocked = await _blockedBy(_morningChannel);
       if (blocked != null) return _skip(id, blocked.name);
@@ -960,16 +1016,31 @@ class ReminderPlanner {
     await _scheduleAlarm(id, next);
   }
 
-  void _skip(int id, String reason) {
+  Future<void> _skip(int id, String reason) async {
     ErrorLog.instance.trace(
       'reminder.schedule_skipped',
       'id=$id reason=$reason',
     );
+    await _recordDecision(id, reason);
   }
 
   Future<void> _skipAlarm(int id, String reason) async {
-    _skip(id, reason);
+    await _skip(id, reason);
     await _cancelAlarm(id);
+  }
+
+  /// Persists the last decision for [id] (one of [decisionNotificationIds])
+  /// as a single JSON-encoded preference value: [reason], the local time
+  /// the decision was made, and, when the reminder was scheduled or shown,
+  /// the local time it was (or will be) delivered.
+  Future<void> _recordDecision(int id, String reason, {DateTime? next}) async {
+    if (!decisionNotificationIds.contains(id)) return;
+    final record = <String, String?>{
+      'reason': reason,
+      'at': _now().toLocal().toIso8601String(),
+      'next': next?.toLocal().toIso8601String(),
+    };
+    await _prefs.setString('$_decisionKeyPrefix$id', jsonEncode(record));
   }
 
   Future<void> _cancelAlarm(int id) =>
@@ -993,6 +1064,7 @@ class ReminderPlanner {
       'reminder.schedule',
       'id=$id local=${time.toLocal()} pending=${count + pending.length}',
     );
+    await _recordDecision(id, 'scheduled', next: time);
   }
 
   Future<void> deliverAlarm(int id, DateTime due) async {
@@ -1027,6 +1099,7 @@ class ReminderPlanner {
           'אם אתה עדיין ער, אולי הגיע הזמן להתכונן לשינה.',
           const NotificationDetails(android: _stillAwakeChannel),
         );
+        await _recordDecision(id, 'sent', next: now);
       }
       await planStillAwake();
       return;
@@ -1052,6 +1125,7 @@ class ReminderPlanner {
             'פתח את שקט כדי לבדוק את נתוני השינה.',
             const NotificationDetails(android: _missingNightChannel),
           );
+          await _recordDecision(id, 'sent', next: now);
         }
       } finally {
         await planMissingNight();
@@ -1086,7 +1160,7 @@ class ReminderPlanner {
       if (pending.any(
         (request) => request.id == id && request.payload == payload,
       )) {
-        _skip(id, 'already_pending');
+        await _skip(id, 'already_pending');
         return true;
       }
       await _notifications.zonedSchedule(
@@ -1106,12 +1180,18 @@ class ReminderPlanner {
         'reminder.schedule_failed',
         'id=$id local=$time error=${error.code}',
       );
+      await _recordDecision(id, error.code);
       return false;
     } on MissingPluginException {
-      _skip(id, 'missing_plugin');
+      await _skip(id, 'missing_plugin');
       return false;
     }
     await _prefs.setInt(_scheduleTimeKey(id), time.millisecondsSinceEpoch);
+    await _recordDecision(
+      id,
+      'scheduled',
+      next: DateTime.fromMillisecondsSinceEpoch(time.millisecondsSinceEpoch),
+    );
     try {
       final pending = await _notifications.pendingNotificationRequests();
       ErrorLog.instance.trace(

@@ -1151,4 +1151,54 @@ void main() {
       expect(calls.any((c) => c.method == 'requestExactAlarmsPermission'), isFalse);
     });
   });
+
+  group('reminder decisions', () {
+    test('a scheduled evening reminder records its next scheduled time', () async {
+      _mockNotificationChannel();
+      final tomorrow = DateTime.now().add(const Duration(days: 1));
+      final now = DateTime(tomorrow.year, tomorrow.month, tomorrow.day, 11, 35);
+      final planner = await makePlanner(InMemoryNightRepository(), now: now);
+
+      await planner.scheduleEvening();
+
+      final prefs = await SharedPreferences.getInstance();
+      final decision = ReminderPlanner.readDecision(prefs, ReminderPlanner.eveningNotificationId);
+      expect(decision, isNotNull);
+      expect(decision!.reason, 'scheduled');
+      expect(decision.next, isNotNull);
+      expect(decision.next!.hour, 22);
+      expect(decision.next!.minute, 15);
+    });
+
+    test('disabling the evening reminder records its reason', () async {
+      _mockNotificationChannel();
+      final planner = await makePlanner(InMemoryNightRepository());
+
+      await planner.setEveningEnabled(false);
+
+      final prefs = await SharedPreferences.getInstance();
+      final decision = ReminderPlanner.readDecision(prefs, ReminderPlanner.eveningNotificationId);
+      expect(decision, isNotNull);
+      expect(decision!.reason, 'disabled');
+      expect(decision.next, isNull);
+    });
+
+    test('an unrecognized reason is still recorded verbatim', () async {
+      _mockNotificationChannel(exactAlarmsEnabled: false);
+      final planner = await makePlanner(InMemoryNightRepository());
+
+      await planner.scheduleEvening();
+
+      final prefs = await SharedPreferences.getInstance();
+      final decision = ReminderPlanner.readDecision(prefs, ReminderPlanner.eveningNotificationId);
+      expect(decision, isNotNull);
+      expect(decision!.reason, 'exactAlarmDenied');
+    });
+
+    test('readDecision returns null when nothing was ever recorded', () async {
+      _mockNotificationChannel();
+      final prefs = await SharedPreferences.getInstance();
+      expect(ReminderPlanner.readDecision(prefs, ReminderPlanner.morningNotificationId), isNull);
+    });
+  });
 }

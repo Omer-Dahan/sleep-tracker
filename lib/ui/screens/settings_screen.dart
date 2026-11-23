@@ -120,6 +120,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
   String _appVersion = '1.0.0';
   Map<Object?, Object?>? _healthDiagnostics;
   String? _notificationStateHeader;
+  final _reminderDecisions = <int, ReminderDecision?>{};
   static const _diagnosticsChannel = MethodChannel('sheket/diagnostics');
 
   static const _napTimerChannel = MethodChannel('sheket/nap_timer');
@@ -149,6 +150,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     _loadNapPreferences();
     _checkNapFullScreenState();
     _loadNotificationStateHeader();
+    _loadReminderDecisions();
   }
 
   Future<void> _loadNotificationStateHeader() async {
@@ -156,6 +158,19 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     if (mounted) {
       setState(() => _notificationStateHeader = header);
     }
+  }
+
+  /// Reads the last scheduling decision for every reminder in
+  /// [ReminderPlanner.decisionNotificationIds] fresh from disk, so the
+  /// "מצב ההתראות" rows never show a stale decision or "עודכן" time.
+  Future<void> _loadReminderDecisions() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.reload();
+    final decisions = {
+      for (final id in ReminderPlanner.decisionNotificationIds)
+        id: ReminderPlanner.readDecision(prefs, id),
+    };
+    if (mounted) setState(() => _reminderDecisions.addAll(decisions));
   }
 
   /// Mirrors the nap tab's standing row: checked on launch and again on
@@ -415,6 +430,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       _syncHealthWritesIfEnabled();
       _checkNapFullScreenState();
       _loadNapPreferences();
+      _loadReminderDecisions();
     }
   }
 
@@ -914,6 +930,76 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     return lines.isEmpty ? null : lines.join('\n');
   }
 
+  static String _reminderDecisionLabel(int id) => switch (id) {
+        ReminderPlanner.eveningNotificationId => 'תזכורת ערב',
+        ReminderPlanner.morningNotificationId => 'סיכום בוקר',
+        ReminderPlanner.stillAwakeNotificationId => 'עוד ער',
+        ReminderPlanner.missingNightNotificationId => 'הלילה לא זוהה',
+        _ => 'התראה $id',
+      };
+
+  /// Hebrew text for a scheduling reason. Reasons this app doesn't
+  /// recognize still print, verbatim, so nothing is ever silent.
+  static String _decisionReasonLabel(String reason) => switch (reason) {
+        'disabled' => 'התזכורת כבויה בהגדרות',
+        'night_started' || 'nightStarted' => 'בוטלה כי זוהתה תחילת שינה',
+        'outside_sleep_window' => 'מחוץ לטווח השינה שנקבע',
+        'already_pending' => 'כבר מתוזמנת במועד זהה',
+        'already_scheduled_today' => 'כבר תוזמנה היום',
+        'no_night_for_unlock_day' => 'לא נמצא לילה שמור ליום הפתיחה',
+        'night_not_completed' => 'הלילה שנמצא עדיין לא הסתיים',
+        'covered_by_missing_check' => 'מכוסה על ידי בדיקת הלילה החסר',
+        'nightExists' => 'כבר זוהה לילה לתאריך הזה',
+        'unlock_day_elapsed' => 'יום הפתיחה הנבדק כבר עבר',
+        'notifications_disabled' || 'notificationsDisabled' =>
+          'ההתראות חסומות בהגדרות המכשיר',
+        'blocked_channel' => 'ערוץ ההתראה הזה חסום',
+        'usage_denied' || 'usageDenied' => 'אין הרשאת גישה לנתוני שימוש',
+        'permission_not_requested' => 'ההרשאה הנדרשת לא התבקשה עדיין',
+        'exactAlarmDenied' => 'אין הרשאה לתזמון מדויק',
+        _ => reason,
+      };
+
+  String _decisionPrimaryLine(ReminderDecision decision) {
+    final next = decision.next;
+    if (next != null && (decision.reason == 'scheduled' || decision.reason == 'sent')) {
+      final verb = decision.reason == 'sent' ? 'נשלח' : 'מתוזמן';
+      return '$verb ל-${_clockLabel(next)}';
+    }
+    return _decisionReasonLabel(decision.reason);
+  }
+
+  static String _decisionRelativeLine(DateTime at) {
+    final diff = DateTime.now().difference(at);
+    if (diff.inMinutes < 1) return 'עודכן לפני רגע';
+    if (diff.inMinutes < 60) return 'עודכן לפני ${diff.inMinutes} דקות';
+    if (diff.inHours < 24) return 'עודכן לפני ${diff.inHours} שעות';
+    if (diff.inDays < 7) return 'עודכן לפני ${diff.inDays} ימים';
+    return 'עודכן בתאריך ${at.day.toString().padLeft(2, '0')}/'
+        '${at.month.toString().padLeft(2, '0')}/${at.year}';
+  }
+
+  Future<void> _copyReminderDecision(ReminderDecision decision) async {
+    final messenger = ScaffoldMessenger.of(context);
+    await Clipboard.setData(ClipboardData(text: decision.rawText));
+    if (mounted) {
+      messenger.showSnackBar(const SnackBar(content: Text(AppStrings.settingsNotificationStateCopied)));
+    }
+  }
+
+  Widget _reminderDecisionRow(int id) {
+    final decision = _reminderDecisions[id];
+    final subtitle = decision == null
+        ? 'אין רישום עדיין'
+        : '${_decisionPrimaryLine(decision)}\n${_decisionRelativeLine(decision.at)}';
+    return _SettingsRow(
+      label: _reminderDecisionLabel(id),
+      subtitle: subtitle,
+      actionLabel: decision == null ? null : AppStrings.settingsNotificationStateDetails,
+      onAction: decision == null ? null : () => _copyReminderDecision(decision),
+    );
+  }
+
   Future<void> _copyNotificationState(String header) async {
     final messenger = ScaffoldMessenger.of(context);
     await Clipboard.setData(ClipboardData(text: header));
@@ -927,6 +1013,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
     return _SettingsSection(
       title: AppStrings.settingsNotificationStateSection,
       children: [
+        for (final id in ReminderPlanner.decisionNotificationIds) _reminderDecisionRow(id),
         if (header != null)
           Padding(
             padding: const EdgeInsets.only(bottom: AppSpacing.sm),
