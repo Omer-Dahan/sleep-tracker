@@ -7,6 +7,7 @@ import '../core/error_log.dart';
 import '../core/learned_bedtime.dart';
 import '../core/models.dart';
 import '../core/nap.dart';
+import '../core/sensor_motion.dart';
 import '../core/sensor_source.dart';
 import '../core/sleep_algorithm.dart';
 import '../core/sleep_window_preference.dart';
@@ -355,10 +356,14 @@ abstract class NightRepository {
   /// the detector never re-runs on it, so a later scan cannot overwrite it.
   Future<void> syncFromUsageSource(
     UsageSource source, {
+    SensorSource? sensorSource,
     int lookbackDays = 30,
     DateTime? now,
   }) async {
     final prefs = await SharedPreferences.getInstance();
+    final sensorAvailable = sensorSource != null &&
+        (prefs.getBool(_sensorCorroborationEnabledKey) ?? false) &&
+        await sensorSource.hasPermissionBounded();
     final preferredWindow = SleepWindowPreference.read(prefs);
     final startOffset = Duration(
       minutes: prefs.getInt("offset_start_minutes") ?? 0,
@@ -417,6 +422,20 @@ abstract class NightRepository {
       }
       final start = prediction.start;
       final end = prediction.end;
+
+      if (sensorAvailable) {
+        final sensorEvents = await sensorSource.eventsSince(start);
+        final motion = sensorMotionInWindow(sensorEvents, start, end);
+        if (motion.hasCoverage && motion.stillFraction < motionRejectStillFractionThreshold) {
+          ErrorLog.instance.trace(
+            'sleep.start.motion_rejected',
+            'start=${start.toIso8601String()} end=${end.toIso8601String()} '
+                'still_fraction=${motion.stillFraction.toStringAsFixed(2)}',
+          );
+          continue;
+        }
+      }
+
       final awakenings = countAwakenings(
         events,
         SleepWindow(start: start, end: end),

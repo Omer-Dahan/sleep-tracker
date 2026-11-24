@@ -8,6 +8,7 @@ import '../../core/error_log.dart';
 import '../../core/health_card_selection.dart';
 import '../../core/nap.dart';
 import '../../core/scan_clock.dart';
+import '../../core/sensor_source.dart';
 import '../../core/usage_source.dart';
 import '../../data/demo_seed.dart';
 import '../../data/night_repository.dart';
@@ -24,12 +25,14 @@ class TodayScreen extends StatefulWidget {
     super.key,
     required this.repository,
     required this.usageSource,
+    this.sensorSource,
     this.napRepository,
     this.onOpenSettings,
   });
 
   final NightRepository repository;
   final UsageSource usageSource;
+  final SensorSource? sensorSource;
   final NapRepository? napRepository;
   final VoidCallback? onOpenSettings;
 
@@ -147,6 +150,7 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
                 ? _EmptyState(
                     repository: widget.repository,
                     usageSource: widget.usageSource,
+                    sensorSource: widget.sensorSource,
                     onRescanned: _load,
                     todayNap: _todayNap,
                   )
@@ -166,12 +170,14 @@ class _EmptyState extends StatefulWidget {
   const _EmptyState({
     required this.repository,
     required this.usageSource,
+    this.sensorSource,
     required this.onRescanned,
     required this.todayNap,
   });
 
   final NightRepository repository;
   final UsageSource usageSource;
+  final SensorSource? sensorSource;
   final VoidCallback onRescanned;
   final Nap? todayNap;
 
@@ -197,15 +203,28 @@ class _EmptyStateState extends State<_EmptyState> {
   Future<void> _rescan() async {
     setState(() => _scanning = true);
     try {
-      await widget.repository.syncFromUsageSource(widget.usageSource);
+      final tracedBefore = ErrorLog.instance.lines.length;
+      await widget.repository.syncFromUsageSource(
+        widget.usageSource,
+        sensorSource: widget.sensorSource,
+      );
       await ScanClock.record();
       final night = await widget.repository.latestNight();
       if (!mounted) return;
       await _loadLastScan();
       if (!mounted) return;
       if (night == null) {
+        final rejectedForMotion = ErrorLog.instance.lines
+            .skip(tracedBefore)
+            .any((line) => line.contains('sleep.start.motion_rejected'));
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text(AppStrings.todayRescanNoWindowFound)),
+          SnackBar(
+            content: Text(
+              rejectedForMotion
+                  ? AppStrings.todayRescanRejectedMotion
+                  : AppStrings.todayRescanNoWindowFound,
+            ),
+          ),
         );
       } else {
         widget.onRescanned();
