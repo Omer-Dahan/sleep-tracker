@@ -11,6 +11,8 @@ import '../data/night_repository.dart';
 import 'error_log.dart';
 import 'learned_bedtime.dart';
 import 'models.dart';
+import 'sensor_motion.dart';
+import 'sensor_source.dart';
 import 'sleep_algorithm.dart';
 import 'sleep_window_preference.dart';
 import 'usage_source.dart';
@@ -111,6 +113,7 @@ Future<void> runBackgroundReminder() async {
       notifications: FlutterLocalNotificationsPlugin(),
       prefs: prefs,
       usageSource: PlatformUsageSource(),
+      sensorSource: PlatformSensorSource(),
     );
     final id = delivery['id']!;
     if (id == 0) {
@@ -136,6 +139,7 @@ class ReminderPlanner {
     required FlutterLocalNotificationsPlugin notifications,
     required SharedPreferences prefs,
     UsageSource? usageSource,
+    SensorSource? sensorSource,
     DateTime Function()? clock,
     // Keep the public parameter names independent of the private fields.
     // ignore: prefer_initializing_formals
@@ -143,6 +147,7 @@ class ReminderPlanner {
        _notifications = notifications, // ignore: prefer_initializing_formals
        _prefs = prefs, // ignore: prefer_initializing_formals
        _usageSource = usageSource, // ignore: prefer_initializing_formals
+       _sensorSource = sensorSource, // ignore: prefer_initializing_formals
        _now = clock ?? DateTime.now;
 
   final NightRepository _nightRepository;
@@ -150,6 +155,7 @@ class ReminderPlanner {
   final SharedPreferences _prefs;
 
   final UsageSource? _usageSource;
+  final SensorSource? _sensorSource;
   final DateTime Function() _now;
 
   static Future<void> initialize(
@@ -466,6 +472,7 @@ class ReminderPlanner {
         if (syncNight) {
           await _nightRepository.syncFromUsageSource(
             source,
+            sensorSource: _sensorSource,
             lookbackDays: 1,
             now: now,
           );
@@ -863,14 +870,14 @@ class ReminderPlanner {
     );
   }
 
-  bool _windowIsFreshEvidence(
+  Future<bool> _windowIsFreshEvidence(
     DateTime start,
     DateTime end, {
     required bool stillOpen,
     required DateTime bedtime,
     required DateTime now,
     required bool requireMinAge,
-  }) {
+  }) async {
     if (start.isBefore(bedtime)) {
       _traceEveningKept('window_before_floor', start, end);
       return false;
@@ -887,6 +894,20 @@ class ReminderPlanner {
     if (!stillOpen && now.difference(end) > _nightStillRunningSlack) {
       _traceEveningKept('window_ended_earlier', start, end);
       return false;
+    }
+    final sensorSource = _sensorSource;
+    if (sensorSource != null) {
+      final events = await sensorSource.eventsSince(start);
+      final motion = sensorMotionInWindow(events, start, end);
+      if (motion.hasMeaningfulMotion) {
+        ErrorLog.instance.trace(
+          'reminder.evening_kept',
+          'reason=motion_in_window start=${start.toIso8601String()} '
+              'end=${end.toIso8601String()} '
+              'stretches=${motion.motionStretchCount}',
+        );
+        return false;
+      }
     }
     return true;
   }
@@ -1109,6 +1130,7 @@ class ReminderPlanner {
         if (!await _hasUsageAccess()) return;
         await _nightRepository.syncFromUsageSource(
           _usageSource!,
+          sensorSource: _sensorSource,
           lookbackDays: 1,
           now: due,
         );

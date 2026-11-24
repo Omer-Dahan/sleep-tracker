@@ -276,6 +276,7 @@ class _NavShellState extends State<_NavShell>
         if (syncNight && !kSeedDemo && await widget.usageSource.hasPermission()) {
           await widget.nightRepository.syncFromUsageSource(
             widget.usageSource,
+            sensorSource: widget.sensorSource,
             lookbackDays: 1,
             now: widget.now(),
           );
@@ -293,6 +294,7 @@ class _NavShellState extends State<_NavShell>
           notifications: notifications,
           prefs: prefs,
           usageSource: widget.usageSource,
+          sensorSource: widget.sensorSource,
           clock: widget.now,
         );
         await planner.restoreEvening();
@@ -353,6 +355,7 @@ class _NavShellState extends State<_NavShell>
     } else {
       await widget.nightRepository.syncFromUsageSource(
         widget.usageSource,
+        sensorSource: widget.sensorSource,
         now: widget.now(),
       );
       unawaited(widget.nightRepository.pruneLocalData());
@@ -374,6 +377,7 @@ class _NavShellState extends State<_NavShell>
       TodayScreen(
         repository: widget.nightRepository,
         usageSource: widget.usageSource,
+        sensorSource: widget.sensorSource,
         napRepository: widget.napRepository,
         onOpenSettings: () => _selectTab(3),
       ),

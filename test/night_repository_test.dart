@@ -279,6 +279,103 @@ void main() {
     },
   );
 
+  test(
+    'a candidate night that is mostly motion is rejected and nothing is stored',
+    () async {
+      final now = DateTime.now();
+      final start = DateTime(now.year, now.month, now.day - 1, 23);
+      final end = DateTime(now.year, now.month, now.day, 6); // 7h window
+      final source = _FixedUsageSource([
+        ScreenEvent(
+          type: ScreenEventType.screenNonInteractive,
+          timestamp: start,
+        ),
+        ScreenEvent(type: ScreenEventType.screenInteractive, timestamp: end),
+      ]);
+      final motionEnd = start.add(const Duration(minutes: 294)); // 70% of 420m
+      final sensor = FakeSensorSource([
+        SleepSegmentEvent(
+          startUtc: start.toUtc(),
+          endUtc: motionEnd.toUtc(),
+          status: 2,
+        ),
+        SleepSegmentEvent(
+          startUtc: motionEnd.toUtc(),
+          endUtc: end.toUtc(),
+          status: 1,
+        ),
+      ])..permissionGranted = true;
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('sensor_corroboration_enabled', true);
+
+      final repository = InMemoryNightRepository();
+      await repository.syncFromUsageSource(
+        source,
+        sensorSource: sensor,
+        lookbackDays: 1,
+      );
+
+      expect(await repository.latestNight(), isNull);
+      expect(
+        ErrorLog.instance.lines,
+        anyElement(contains('sleep.start.motion_rejected')),
+      );
+
+      final night = Night(
+        startUtc: start.toUtc(),
+        endUtc: end.toUtc(),
+        awakenings: 0,
+        createdAt: start.toUtc(),
+      );
+      final corroboration = corroborateNight(night, await sensor.eventsSince(start));
+      expect(corroboration.conflict, isTrue);
+    },
+  );
+
+  test(
+    'a candidate night with one short waking segment is still stored, '
+    'because the majority was still',
+    () async {
+      final now = DateTime.now();
+      final start = DateTime(now.year, now.month, now.day - 1, 23);
+      final end = DateTime(now.year, now.month, now.day, 6); // 7h window
+      final source = _FixedUsageSource([
+        ScreenEvent(
+          type: ScreenEventType.screenNonInteractive,
+          timestamp: start,
+        ),
+        ScreenEvent(type: ScreenEventType.screenInteractive, timestamp: end),
+      ]);
+      final motionEnd = start.add(const Duration(minutes: 42)); // 10% of 420m
+      final sensor = FakeSensorSource([
+        SleepSegmentEvent(
+          startUtc: start.toUtc(),
+          endUtc: motionEnd.toUtc(),
+          status: 2,
+        ),
+        SleepSegmentEvent(
+          startUtc: motionEnd.toUtc(),
+          endUtc: end.toUtc(),
+          status: 1,
+        ),
+      ])..permissionGranted = true;
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool('sensor_corroboration_enabled', true);
+
+      final repository = InMemoryNightRepository();
+      await repository.syncFromUsageSource(
+        source,
+        sensorSource: sensor,
+        lookbackDays: 1,
+      );
+
+      final stored = await repository.latestNight();
+      expect(stored, isNotNull);
+      expect(stored!.startUtc, start.toUtc());
+      expect(stored.endUtc, end.toUtc());
+    },
+  );
+
   test('night-window filtering uses local hours for UTC events', () {
     final start = DateTime(2026, 1, 2, 20, 1);
     final end = DateTime(2026, 1, 3, 6);

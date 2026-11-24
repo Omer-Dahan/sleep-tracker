@@ -72,6 +72,7 @@ class AppStrings {
   static const todayLastScanNever = 'עדיין לא בוצעה סריקה';
   static const todayRescanButton = 'סרוק עכשיו';
   static const todayRescanNoWindowFound = 'לא נמצא חלון שינה של שלוש שעות ברצף';
+  static const todayRescanRejectedMotion = 'לא נרשם כלילה, הייתה תנועה';
   static const todayRescanFailed = 'הסריקה נכשלה. בדקו שהגישה לנתוני שימוש עדיין פעילה ונסו שוב.';
   static const todaySleepDuration = 'משך שינה';
   static const todayBedtime = 'שעת שכיבה';

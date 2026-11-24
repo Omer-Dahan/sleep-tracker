@@ -680,6 +680,7 @@ class _SettingsScreenState extends State<SettingsScreen> with WidgetsBindingObse
       notifications: notifications,
       prefs: prefs,
       usageSource: widget.usageSource,
+      sensorSource: widget.sensorSource,
     );
     if (!mounted) return;
     _planner = planner;

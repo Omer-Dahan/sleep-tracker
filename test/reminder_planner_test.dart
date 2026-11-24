@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sheket/core/error_log.dart';
 import 'package:sheket/core/models.dart';
 import 'package:sheket/core/reminder_planner.dart';
+import 'package:sheket/core/sensor_source.dart';
 import 'package:sheket/core/sleep_window_preference.dart';
 import 'package:sheket/core/usage_source.dart';
 import 'package:sheket/data/night_repository.dart';
@@ -96,6 +97,7 @@ void main() {
     NightRepository repository, {
     DateTime? now,
     UsageSource? usageSource,
+    SensorSource? sensorSource,
   }) async {
     final prefs = await SharedPreferences.getInstance();
     return ReminderPlanner(
@@ -104,6 +106,7 @@ void main() {
       prefs: prefs,
       clock: now == null ? null : () => now,
       usageSource: usageSource,
+      sensorSource: sensorSource,
     );
   }
 
@@ -818,6 +821,83 @@ void main() {
         isNotEmpty,
       );
     });
+
+    test(
+      'a screen-off window with a waking segment inside does not cancel the evening reminder',
+      () async {
+        usage.events.add(
+          ScreenEvent(
+            type: ScreenEventType.screenNonInteractive,
+            timestamp: DateTime(2026, 11, 19, 23),
+          ),
+        );
+        final wakeStart = DateTime(2026, 11, 20, 0);
+        final sensor = FakeSensorSource([
+          SleepSegmentEvent(
+            startUtc: DateTime(2026, 11, 19, 23).toUtc(),
+            endUtc: wakeStart.toUtc(),
+            status: 1,
+          ),
+          SleepSegmentEvent(
+            startUtc: wakeStart.toUtc(),
+            endUtc: wakeStart.add(const Duration(minutes: 20)).toUtc(),
+            status: 2,
+          ),
+        ]);
+        final planner = await makePlanner(
+          InMemoryNightRepository(),
+          now: DateTime(2026, 11, 20, 2),
+          usageSource: usage,
+          sensorSource: sensor,
+        );
+        await planner.scheduleEvening();
+        expect(
+          notifications.where(
+            (call) =>
+                call.method == 'cancel' &&
+                call.arguments['id'] == ReminderPlanner.eveningNotificationId,
+          ),
+          isEmpty,
+        );
+        expect(
+          ErrorLog.instance.lines,
+          anyElement(
+            allOf(
+              contains('reminder.evening_kept'),
+              contains('reason=motion_in_window'),
+              contains('stretches=1'),
+            ),
+          ),
+        );
+      },
+    );
+
+    test(
+      'the same window with no sensor events at all still cancels the evening reminder',
+      () async {
+        usage.events.add(
+          ScreenEvent(
+            type: ScreenEventType.screenNonInteractive,
+            timestamp: DateTime(2026, 11, 19, 23),
+          ),
+        );
+        final planner = await makePlanner(
+          InMemoryNightRepository(),
+          now: DateTime(2026, 11, 20, 2),
+          usageSource: usage,
+          sensorSource: FakeSensorSource([]),
+        );
+        await planner.scheduleEvening();
+        expect(
+          notifications.where(
+            (call) =>
+                call.method == 'cancel' &&
+                call.arguments['id'] == ReminderPlanner.eveningNotificationId,
+          ),
+          isNotEmpty,
+        );
+      },
+    );
 
     test(
       'a stored night starting midday does not cancel the evening reminder',
