@@ -21,7 +21,10 @@ migrate_working_dir/
 # The .vscode folder contains launch configuration and tasks you configure in
 # VS Code which you may wish to be included in version control, so this line
 # is commented out by default.
-#.vscode/
+.vscode/
+.vs/
+.fleet/
+*.code-workspace
 
 # Flutter/Dart/Pub related
 **/doc/api/
@@ -30,8 +33,31 @@ migrate_working_dir/
 .flutter-plugins-dependencies
 .pub-cache/
 .pub/
+build/
 /build/
+coverage/
 /coverage/
+local.properties
+**/local.properties
+
+# Credentials, signing, and environment secrets
+*.jks
+*.keystore
+key.properties
+**/key.properties
+upload-keystore*
+*.p12
+*.p8
+*.mobileprovision
+google-services.json
+**/google-services.json
+GoogleService-Info.plist
+**/GoogleService-Info.plist
+.env*
+secrets.*
+
+# Local agent scratch/progress log
+.agent-progress.md
 
 # Symbolication related
 app.*.symbols
