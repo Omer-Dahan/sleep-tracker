@@ -2,23 +2,24 @@
 
 <br>
 
-### Sheket (Sleep Tracker)
-**Offline-first Android sleep and nap tracker built with Flutter.**<br>
-Infers overnight sleep from Android screen usage events, optionally corroborates windows with Activity Recognition motion data, and stores all history locally on the device with no network permissions.
+### Sheket (שקט) - Offline Android Sleep Tracker
+**Zero-network Android sleep detector built from screen-event telemetry, optional motion corroboration, and local SQLite storage.**<br>
+Sheket infers overnight sleep from Android screen and keyguard usage events, lets you refine timelines manually, schedules smart wake alarms and power-nap timers, and keeps every byte on your device with internet permissions explicitly stripped.
 
 <br>
 
-<a href="#-quick-start"><img src="https://img.shields.io/badge/Quick_Start-06B6D4?style=for-the-badge" alt="Quick Start"></a>
-<a href="#-features"><img src="https://img.shields.io/badge/Features-D98324?style=for-the-badge" alt="Features"></a>
-<a href="#-architecture"><img src="https://img.shields.io/badge/Architecture-0D1117?style=for-the-badge" alt="Architecture"></a>
-<a href="#-privacy--permissions"><img src="https://img.shields.io/badge/Privacy_%26_Permissions-22C55E?style=for-the-badge" alt="Privacy and Permissions"></a>
+<a href="#-quick-start"><img src="https://img.shields.io/badge/🚀_Quick_Start-06B6D4?style=for-the-badge&logoColor=white" alt="Quick Start"></a>
+<a href="#-features"><img src="https://img.shields.io/badge/✨_Features-D98324?style=for-the-badge&logoColor=white" alt="Features"></a>
+<a href="#-architecture"><img src="https://img.shields.io/badge/🧠_Architecture-0D1117?style=for-the-badge&logoColor=white" alt="Architecture"></a>
+<a href="#️-permissions--privacy"><img src="https://img.shields.io/badge/🛡️_Privacy-22C55E?style=for-the-badge&logoColor=white" alt="Permissions and Privacy"></a>
 
 <br><br>
 
+![Flutter](https://img.shields.io/badge/Flutter-3.x-02569B?style=flat-square&logo=flutter&logoColor=white)
 ![Dart](https://img.shields.io/badge/Dart-%5E3.13.0-0175C2?style=flat-square&logo=dart&logoColor=white)
-![Platform](https://img.shields.io/badge/Android-minSdk_26-3DDC84?style=flat-square&logo=android&logoColor=white)
-![UI](https://img.shields.io/badge/UI-Hebrew_RTL-4A5568?style=flat-square)
-![Network](https://img.shields.io/badge/Network-Offline_Only-2F855A?style=flat-square)
+![Platform](https://img.shields.io/badge/Platform-Android_8.0%2B_(API_26)-3DDC84?style=flat-square&logo=android&logoColor=white)
+![UI](https://img.shields.io/badge/UI-Hebrew_RTL-4B5563?style=flat-square)
+![Network](https://img.shields.io/badge/Network-Offline_Only-16A34A?style=flat-square)
 
 </div>
 
@@ -34,14 +35,13 @@ Infers overnight sleep from Android screen usage events, optionally corroborates
 - [✨ Features](#-features)
 - [🧠 Architecture](#-architecture)
 - [🚀 Quick Start](#-quick-start)
-- [📱 App Workflow](#-app-workflow)
+- [🎮 Interactive Workflow](#-interactive-workflow)
 
 </td>
 <td valign="top" width="33%">
 
-**Privacy & Storage**
-- [🔒 Privacy & Permissions](#-privacy--permissions)
-- [💾 State Storage](#-state-storage)
+**Operations**
+- [🛡️ Permissions & Privacy](#️-permissions--privacy)
 - [🧱 Project Structure](#-project-structure)
 - [🔧 Configuration Matrix](#-configuration-matrix)
 
@@ -49,9 +49,9 @@ Infers overnight sleep from Android screen usage events, optionally corroborates
 <td valign="top" width="33%">
 
 **Reference**
-- [💡 Design Decisions](#-design-decisions--reliability)
+- [💡 Design Decisions / Reliability](#-design-decisions--reliability)
 - [⚠️ Known Limitations](#️-known-limitations)
-- [📜 Rights & Status](#-rights--status)
+- [📜 Terms & Credits](#-terms--credits)
 
 </td>
 </tr>
@@ -65,60 +65,69 @@ Infers overnight sleep from Android screen usage events, optionally corroborates
 <tr>
 <td width="33%" valign="top">
 
-### 🌙 Screen-Off Sleep Detection
-Reads `UsageEvents` (`SCREEN_NON_INTERACTIVE`, `SCREEN_INTERACTIVE`, `DEVICE_SHUTDOWN`) on a noon-to-noon axis via `findSleepWindow`. Splits windows only on screen-on stretches of 20+ minutes and requires at least 3 hours of sleep starting between 20:00 and 04:00 (or inside a custom sleep window).
+### 🌙 Screen-Event Sleep Detection
+Infers overnight windows via `UsageStatsManager.queryEvents` (`SCREEN_NON_INTERACTIVE` / `SCREEN_INTERACTIVE`).
+Ignores app names and screen content, treating screen-on stretches under 20 minutes as awakenings.
 
 </td>
 <td width="33%" valign="top">
 
-### 🏃 Motion Corroboration & Veto
-Optionally registers for Android Activity Recognition Sleep API broadcasts (`SleepSegmentEvent`, `SleepClassifyEvent`) stored in `sensor_events`. `sensorMotionInWindow` rejects candidate windows when less than 50% is still, and `corroborateNight` marks support at >= 60% overlap and >= 0.5 mean confidence.
+### 🎯 Adaptive Bedtime & Window Bounds
+Learns a rolling 14-day bedtime floor once 3+ nights exist (60-minute lead, 21:00 fallback).
+Supports an optional fixed sleep window (`SleepWindowPreference`) to clip detection bounds.
 
 </td>
 <td width="33%" valign="top">
 
-### ✏️ Manual Night Editing & Breaks
-Tap a recorded night to open `NightScreen` and drag bedtime or wake handles on the timeline. Add or remove `NightBreak` awake intervals, mark nights as `corrected` so automatic scans never overwrite them, and feed corrections into `offset_start_minutes` / `offset_end_minutes`.
-
-</td>
-</tr>
-<tr>
-<td width="33%" valign="top">
-
-### ⏰ Adaptive Wake Alarm
-`ClockAlarm` computes a wake target from observed or learned/preferred bedtime plus a target sleep duration (`420` to `600` minutes, default `480`), capped at `latestMinute` (default `09:00`). Arms via `AlarmClock.ACTION_SET_ALARM` or falls back to `AlarmManager.setAlarmClock`.
-
-</td>
-<td width="33%" valign="top">
-
-### ⏱️ Nap Timer & Full-Screen Alarm
-Dedicated `NapScreen` with editable presets (5 to 180 minutes in 5-minute steps, max 24-char names) and a live countdown stored in the `naps` table. `NapAlarm` schedules `AlarmManager.setAlarmClock` and wakes the lock screen with an escalating ringtone and 5-minute snooze.
-
-</td>
-<td width="33%" valign="top">
-
-### 🔔 Smart Sleep Reminders
-`ReminderPlanner` schedules evening bedtime reminders (30 min before learned or configured bedtime) with a 15-minute snooze action, still-awake follow-ups, morning sleep summaries (20 min after wake between 05:00 and 12:00), and missing-night checks.
+### 🏃 Motion Sensor Corroboration
+Opt-in integration with Google Play Services Activity Recognition Sleep API (`SleepSensorReceiver`).
+Rejects candidate nights below 50% stillness and flags overlap/confidence checks on recorded nights.
 
 </td>
 </tr>
 <tr>
 <td width="33%" valign="top">
 
-### 📊 Charts & Sleep Insights
-`ChartsScreen` renders 7-day and 30-day sleep duration trends, bedtime-vs-duration scatter plots, and overlaid nap markers. `TodayScreen` surfaces one curated card from `healthCards` after at least 3 nights, citing AASM/SRS and peer-reviewed sleep research.
+### ✏️ Timeline Editing & Awake Breaks
+Drag start and end handles in `NightScreen` to correct a night, marking it `corrected` against future overwrites.
+Three similar edits (within 15 minutes) fold into persistent prediction offsets; supports manual awake breaks.
 
 </td>
 <td width="33%" valign="top">
 
-### ❤️ Opt-In Health Connect Sync
-Off by default (`health_write_enabled = false`). When enabled in Settings, `HealthWriter` requests `WRITE_SLEEP` and backfills `SleepSessionRecord` entries to Android Health Connect; `NightCaptureWorker` also writes newly detected nights every 6 hours if permission is granted.
+### ⏱️ Independent Nap Timers
+Runs power-nap countdowns with `AlarmManager.setAlarmClock` and a full-screen `NapAlarmActivity` over lock screens.
+Includes a 20-second audio ramp, vibration, +5 minute snooze, and customizable 5-180 minute presets.
 
 </td>
 <td width="33%" valign="top">
 
-### 📤 CSV & Diagnostic Export
-Export nights and naps as a UTF-8 CSV (`sheket_nights.csv`) via Android's share sheet using `encodeNightsCsv` and `encodeNapsCsv`. Export `sheket_trace.log` (up to 500 ring-buffered lines) and `sheket_native_errors.txt` only when manually triggered in Settings.
+### ⏰ Smart Wake & Reminders
+Arms an Android Clock alarm (or system fallback) for sleep start + target duration, capped at a latest wake hour.
+Schedules evening bedtime, still-awake, morning summary, and missing-night local notifications.
+
+</td>
+</tr>
+<tr>
+<td width="33%" valign="top">
+
+### 📊 Trends, Charts & Hygiene Cards
+Visualizes 7-day and 30-day duration, bedtime/wake trends, and nap bars in `ChartsScreen`.
+Surfaces one pattern-matched, peer-reviewed sleep hygiene tip card on the Today dashboard.
+
+</td>
+<td width="33%" valign="top">
+
+### 🏥 Health Connect Backfill
+Opt-in export writes `SleepSessionRecord` entries to Android Health Connect (`WRITE_SLEEP`).
+Includes 6-hour WorkManager background capture (`NightCaptureWorker`) when battery is not low.
+
+</td>
+<td width="33%" valign="top">
+
+### 📤 Local SQLite & CSV / Log Export
+Stores nights, segments, awake breaks, naps, and sensor events in local `sheket.db` (SQLite schema v6).
+Exports nights and naps to CSV or diagnostic traces (`sheket_trace.log`) via Android share sheet.
 
 </td>
 </tr>
@@ -128,212 +137,169 @@ Export nights and naps as a UTF-8 CSV (`sheket_nights.csv`) via Android's share 
 
 ## 🧠 Architecture
 
-Sheket splits UI, detection algorithms, and persistence in Dart (`lib/`) from Android system integrations in Kotlin (`android/app/src/main/kotlin/com/omer/sheket/`). Both sides communicate over dedicated `MethodChannel` bridges (`sheket/usage`, `sheket/sensors`, `sheket/health`, `sheket/reminders`, `sheket/reminder_alarms`, `sheket/diagnostics`, `com.omer.sheket/alarm`, `com.omer.sheket/nap_alarm` plus legacy `sheket/nap_timer`) and share a single local SQLite database file (`sheket.db`).
+Sheket pairs a Flutter UI (stateful widgets, `sqflite`, `shared_preferences`, `flutter_local_notifications`) with native Android Kotlin services over `MethodChannel` bridges. Both Dart (`SqfliteNightRepository`, `PlatformSensorSource`) and Kotlin (`SensorEventsDatabase`) share the same on-device `sheket.db` SQLite database, while `UsageEventsReader` and `NightCaptureWorker` feed screen-event telemetry without keeping a foreground service running.
 
-```text
-Android UsageStatsManager (UsageEventsReader.kt)
-  │  MethodChannel('sheket/usage')
-  ▼
-PlatformUsageSource (lib/core/usage_source.dart)
-  │  ScreenEvent list (noon-to-noon day window)
-  ▼
-findSleepWindow + countAwakenings (lib/core/sleep_algorithm.dart, lib/data/night_repository.dart)
-  │  Optional motion veto via sensorMotionInWindow (lib/core/sensor_motion.dart)
-  ▼
-SqfliteNightRepository -> sheket.db (nights, segments, night_breaks)
-  │
-  ├──► TodayScreen / ChartsScreen / NightScreen (lib/ui/screens/)
-  ├──► ReminderPlanner & ClockAlarm (lib/core/reminder_planner.dart, clock_alarm.dart)
-  └──► HealthWriter -> Android Health Connect (only if user opted in)
+```
+Android UsageStatsManager ──(sheket/usage)──> PlatformUsageSource
+                                                     │
+Google Play Sleep API ──> SleepSensorReceiver ──> sheket.db (sensor_events)
+                                                     │
+                                                     ▼
+SharedPreferences (offsets, preferred window) ──> NightRepository.syncFromUsageSource()
+                                                     │
+                                      findSleepWindow() + sensorMotionInWindow()
+                                                     │
+                                                     ▼
+                                     sheket.db (nights, segments, night_breaks)
+                                        │                     │
+                                        ▼                     ▼
+                          TodayScreen / ChartsScreen     HealthWriter (opt-in)
 ```
 
 ---
 
 ## 🚀 Quick Start
 
-### Prerequisites
-
-- Flutter SDK matching Dart `^3.13.0` (verified with Flutter 3.47.0 / Dart 3.13.0)
-- Android SDK (`minSdk 26`, Java 17) and an Android device or emulator (no `ios/` project exists in this repository)
-- Optional for demo mode without Usage Access permission: pass `--dart-define=SEED_DEMO=true` to seed 21 in-memory demo nights via `seedDemoData`
-
-### Build and Run
+Prerequisites: Android SDK (minSdk 26 / Android 8.0+), Flutter `3.x` with Dart `^3.13.0`, and an Android device or emulator.
 
 ```bash
+# Clone and install Dart/Flutter dependencies
 git clone https://github.com/Omer-Dahan/sleep-tracker.git
 cd sleep-tracker
 flutter pub get
 
-# Static analysis and unit/widget tests
-flutter analyze
+# Run the unit and widget test suite
 flutter test
 
-# Run on a connected Android device or emulator
+# Run on a connected Android device (live UsageStatsManager mode)
 flutter run
 
-# Or run with 21 seeded in-memory demo nights (no Usage Access required)
+# Optional: run with in-memory 21-night demo data (no usage permission needed)
 flutter run --dart-define=SEED_DEMO=true
 
-# Build a release APK (currently signed with debug keys in android/app/build.gradle.kts)
+# Build a release APK (uses debug signing config by default until configured)
 flutter build apk --release
 ```
 
 ---
 
-## 📱 App Workflow
+## 🎮 Interactive Workflow
 
-1. **Onboarding Gates (`lib/ui/screens/permission_screen.dart`):** On first launch, `UsagePermissionGate` explains why Android Usage Access is needed and opens system Usage Access settings; `ReminderPermissionGate` requests notification permission once before mounting the main navigation shell.
-2. **Today (`lib/ui/screens/today_screen.dart`):** Displays last night's sleep duration, bedtime, wake time, awakenings, and optional sensor corroboration badge, plus a manual "Scan now" trigger, a 7-day summary bar strip, today's naps, and one curated sleep-habit card.
-3. **Night Detail (`lib/ui/screens/night_screen.dart`):** Shows the screen-off segments across the night timeline, lets the user drag start/end handles to correct boundaries, and allows adding or deleting `NightBreak` awake periods.
-4. **Charts (`lib/ui/screens/charts_screen.dart`):** Switches between Week and Month ranges with an average duration summary, per-night bar chart, bedtime-vs-duration scatter plot, and nap markers.
-5. **Naps (`lib/ui/screens/nap_screen.dart`):** Lets the user pick or customize quick nap presets, start a countdown timer backed by `NapAlarm`, add 5 minutes while ringing or running, cancel with confirmation, and view recent naps.
-6. **Settings (`lib/ui/screens/settings_screen.dart`):** Configures permissions, Health Connect opt-in, motion sensor corroboration, custom sleep window bounds, evening/morning reminders, wake alarm target/latest cap, nap defaults and escalating sound, theme/accent/font/text-size appearance, CSV export, and diagnostics export.
+On first launch, two gates guard the shell (`lib/app.dart`): `UsagePermissionGate` prompts for Android Usage Access (`PACKAGE_USAGE_STATS`), and `ReminderPermissionGate` requests notification and exact-alarm permissions. Once cleared, `_NavShell` loads the four Hebrew RTL tabs:
+
+1. **Today (`היום`)** - Shows last night's sleep duration, bedtime, wake time, awakenings, sensor corroboration badge, a 7-day timeline bar chart, a manual **Scan now** button, and one pattern-matched sleep hygiene card. Tapping any night opens `NightScreen` to drag sleep boundaries or log awake breaks.
+2. **Charts (`גרפים`)** - Switches between 7-day and 30-day views of sleep duration, bedtime/wake consistency, and recorded naps (requires at least 2 recorded nights).
+3. **Naps (`תנומות`)** - Pick or customize quick-start nap presets (defaults: 20, 30, 45, 90 min), start a countdown, add +5 minutes, or dismiss/snooze the full-screen `NapAlarmActivity`.
+4. **Settings (`הגדרות`)** - Manage Usage Access, Health Connect sync and status diagnostics, fixed sleep window bounds, smart wake alarm, reminder toggles and decision logs, motion sensor corroboration, nap defaults and 60-second alarm test, appearance (light/dark/scheduled 07:00-21:00, accent palette, headline font, text scale), CSV export, and diagnostic log export.
 
 ---
 
-## 🔒 Privacy & Permissions
+## 🛡️ Permissions & Privacy
 
-Sheket is built to keep all personal sleep data on the device:
+Sheket is designed as an **offline-only** tracker. `android/app/src/main/AndroidManifest.xml` explicitly removes network permissions via `tools:node="remove"` (`INTERNET` and `ACCESS_NETWORK_STATE`) and disables cloud backup (`android:allowBackup="false"`, `android:fullBackupContent="false"`).
 
-- **Zero network access:** `android/app/src/main/AndroidManifest.xml` explicitly removes both `android.permission.INTERNET` and `android.permission.ACCESS_NETWORK_STATE` using `tools:node="remove"`.
-- **No cloud backup:** `android:allowBackup="false"` and `android:fullBackupContent="false"` are set in `AndroidManifest.xml` so Android Auto Backup does not upload app databases or preferences.
-- **No remote servers or telemetry:** No analytics SDKs, crash reporters, or HTTP clients exist in `pubspec.yaml` or `android/app/build.gradle.kts`.
-- **User-initiated sharing only:** Data leaves the app only when you explicitly opt in to Android Health Connect (`WRITE_SLEEP`) or manually trigger the Android share sheet for CSV export or diagnostic logs.
-
-### Android Permissions Used
-
-| Permission | Required | Purpose in Code |
+| Permission | Scope | Purpose in Code |
 |---|---|---|
-| `android.permission.PACKAGE_USAGE_STATS` | Yes (core detection) | Reads screen interactive/non-interactive, keyguard, user interaction, and shutdown timestamps via `UsageStatsManager` (`UsageEventsReader.kt`); does not read app content |
-| `android.permission.POST_NOTIFICATIONS` | Optional (reminders/alarms) | Posts bedtime reminders, morning summaries, and alarm notifications (`ReminderPlanner`, `ClockAlarm`, `NapAlarm`) |
-| `android.permission.SCHEDULE_EXACT_ALARM` / `USE_EXACT_ALARM` | Optional (timers/alarms) | Triggers nap alarms, wake alarms, and reminder alarms on schedule (`AlarmManager.setAlarmClock` / `setExactAndAllowWhileIdle`) |
-| `android.permission.USE_FULL_SCREEN_INTENT` | Optional (nap lock-screen) | Displays `NapAlarmActivity` over the lock screen when a nap timer rings (`NapAlarm.kt`) |
-| `com.android.alarm.permission.SET_ALARM` | Optional (system clock) | Attempts to arm the wake alarm in the device's system Clock app before falling back to `AlarmManager` (`ClockAlarm.kt`) |
-| `android.permission.RECEIVE_BOOT_COMPLETED` | Automatic | Re-schedules reminders, wake alarms, and nap alarms after device reboot (`BootCompletedReceiver.kt`) |
-| `android.permission.ACTIVITY_RECOGNITION` | Opt-in | Registers for Google Play Services Sleep API broadcasts (`SleepSegmentEvent` / `SleepClassifyEvent`) when motion corroboration is enabled (`MainActivity.kt`, `SleepSensorReceiver.kt`) |
-| `android.permission.health.WRITE_SLEEP` | Opt-in | Writes `SleepSessionRecord` entries to Health Connect only after the user enables Health Connect sync (`HealthWriter.dart`, `MainActivity.kt`, `NightCaptureWorker.kt`) |
+| `PACKAGE_USAGE_STATS` | Required | Queries screen lock/unlock timestamps via `UsageStatsManager` (`UsageEventsReader.kt`); never inspects app usage or screen content. |
+| `POST_NOTIFICATIONS` | Optional (Android 13+) | Delivers bedtime reminders, morning summaries, and alarm notifications (`ReminderPlanner`). |
+| `SCHEDULE_EXACT_ALARM` / `USE_EXACT_ALARM` | Optional | Fires exact-time nap alarms, wake alarms, and reminder checks (`NapAlarm.kt`, `ReminderAlarms.kt`). |
+| `USE_FULL_SCREEN_INTENT` | Optional (Android 14+) | Displays `NapAlarmActivity` / `WakeAlarmActivity` above the lock screen when an alarm rings. |
+| `SET_ALARM` | Optional | Delegates smart wake alarms to the device's system Clock app (`ClockAlarm.kt`). |
+| `RECEIVE_BOOT_COMPLETED` | Automatic | Re-registers `SleepCaptureScheduler` WorkManager jobs and `ReminderAlarms` after device reboot (`BootCompletedReceiver.kt`). |
+| `ACTIVITY_RECOGNITION` | Opt-in | Subscribes to Google Play Services Sleep API (`SleepSegmentRequest`) for motion corroboration (`MainActivity.kt`). |
+| `health.WRITE_SLEEP` | Opt-in | Writes `SleepSessionRecord` entries to Health Connect on user toggle or periodic background capture. |
 
----
-
-## 💾 State Storage
-
-All persistent state resides locally in the app sandbox:
-
-- **SQLite database (`sheket.db`, schema v6 in `lib/data/night_repository.dart`):**
-  - `nights`: detected or user-corrected sleep records keyed by unique `sleep_date` (`YYYY-MM-DD`, noon-to-noon), plus `awakenings`, `corrected`, and optional sensor corroboration columns (`sensor_supported`, `sensor_confidence`, `sensor_conflict`).
-  - `segments`: raw screen-off `NightSegment` spans linked to `nights(id)` with `ON DELETE CASCADE`.
-  - `night_breaks`: user-entered awake breaks (`NightBreak`) inside a night.
-  - `naps`: individual nap timer runs (`start_utc`, `planned_minutes`, `ring_utc`, `ended_utc`, `status`, `preset_name`).
-  - `sensor_events`: created natively by `SensorEventsDatabase.kt` inside `sheket.db` to store raw `sleep_segment` and `sleep_classify` rows; pruned after 30 days (`sensorEventRetention`) by `NightRepository.pruneLocalData`.
-- **Preferences (`SharedPreferences`):** Stores appearance choices, custom sleep window, reminder toggles and last decision traces, Health Connect opt-in/sync state, wake alarm settings, nap presets, and learned correction offsets. Native `SharedPreferences` files (`sheket_night_capture`, `wake_alarm`, `nap_alarm`, `reminder_alarms`) track background capture timestamps and active alarm state.
-- **Local trace files (`getApplicationSupportDirectory`):** `ErrorLog` keeps up to 500 lines in `sheket_trace.log`; `NativeCrashHandler` and `NativeErrorLog` store local native errors for optional export (`sheket_native_errors.txt`).
-- **Background WorkManager job:** `SleepCaptureScheduler.kt` schedules `NightCaptureWorker` every 6 hours (15-minute flex, `requiresBatteryNotLow = true`) to scan new usage events and write to Health Connect if granted.
+Data leaves the device only when you explicitly share an exported CSV/diagnostic log through Android's share sheet (`share_plus`) or opt in to writing sleep sessions to Health Connect.
 
 ---
 
 ## 🧱 Project Structure
 
-```text
+```
 sleep-tracker/
-├── android/
-│   └── app/src/main/
-│       ├── AndroidManifest.xml                  # Permissions, receivers, INTERNET/NETWORK removal
-│       ├── build.gradle.kts                     # minSdk 26, Health Connect, WorkManager, Play Services Location
-│       └── kotlin/com/omer/sheket/
-│           ├── MainActivity.kt                  # MethodChannels, Health Connect & Sleep API permission flows
-│           ├── UsageEventsReader.kt             # UsageStatsManager screen/keyguard event queries
-│           ├── SleepAlgorithm.kt                # Native port of findSleepWindow for background worker
-│           ├── NightCaptureWorker.kt            # 6-hour WorkManager job + optional Health Connect write
-│           ├── SleepCaptureScheduler.kt         # Periodic WorkManager registration
-│           ├── SleepSensorReceiver.kt           # BroadcastReceiver for Sleep API events
-│           ├── SensorEventsDatabase.kt          # Writes sensor_events table in sheket.db
-│           ├── ClockAlarm.kt                    # Wake alarm via Clock app or AlarmManager
-│           ├── NapAlarm.kt                      # Nap countdown alarm + full-screen ringing activity
-│           ├── ReminderAlarms.kt                # Background Flutter engine alarm delivery for reminders
-│           ├── BootCompletedReceiver.kt         # Restores alarms after reboot
-│           ├── NativeCrashHandler.kt            # Local uncaught native crash recorder
-│           └── NativeErrorLog.kt                # Local native error log buffer
-├── assets/
-│   ├── fonts/                                   # FrankRuhlLibre & Heebo variable fonts
-│   └── icon/                                    # Adaptive launcher icon sources
+├── pubspec.yaml                  # Package manifest (sheket 1.3.10+32, Dart ^3.13.0)
+├── analysis_options.yaml         # Flutter lint rules
 ├── lib/
-│   ├── main.dart                                # App entry point + background reminder entry point
-│   ├── app.dart                                 # RTL Hebrew MaterialApp, theme scheduler, nav shell
+│   ├── main.dart                 # App entry point and background reminder isolate entry
+│   ├── app.dart                  # Theme, Hebrew RTL shell, permission gates, 4-tab navigation
 │   ├── core/
-│   │   ├── sleep_algorithm.dart                 # findSleepWindow, trimSleepWindow, withinStartBracket
-│   │   ├── sensor_source.dart                   # PlatformSensorSource + corroborateNight
-│   │   ├── sensor_motion.dart                   # sensorMotionInWindow motion veto logic
-│   │   ├── usage_source.dart                    # PlatformUsageSource + FakeUsageSource
-│   │   ├── learned_bedtime.dart                 # 14-day noon-axis bedtime average (min 3 nights)
-│   │   ├── sleep_window_preference.dart         # Custom sleep window floor/ceiling model
-│   │   ├── clock_alarm.dart                     # Adaptive wake alarm controller
-│   │   ├── reminder_planner.dart                # Evening, snooze, still-awake, morning, missing-night logic
-│   │   ├── health_writer.dart                   # Opt-in Health Connect WRITE_SLEEP bridge
-│   │   ├── health_cards.dart                    # Curated, sourced sleep tips catalog
-│   │   ├── health_card_selection.dart           # Rule-based daily card selector
-│   │   ├── nap.dart & nap_presets.dart          # Nap model and editable preset store
-│   │   ├── appearance_preferences.dart          # Light/dark/scheduled mode, accent, font, text scale
-│   │   └── error_log.dart                       # Local 500-line trace ring buffer + export helper
+│   │   ├── sleep_algorithm.dart  # Screen-off windowing, 20m awakening split, 3h min, 20:00-04:00 bracket
+│   │   ├── models.dart           # ScreenEvent & ScreenEventType wire mapping
+│   │   ├── usage_source.dart     # MethodChannel bridge (sheket/usage) + FakeUsageSource
+│   │   ├── sensor_source.dart    # MethodChannel bridge (sheket/sensors) + corroborateNight()
+│   │   ├── sensor_motion.dart    # Stillness fraction & motion stretch calculation
+│   │   ├── learned_bedtime.dart  # 14-day noon-to-noon rolling bedtime average (min 3 nights)
+│   │   ├── sleep_window_preference.dart # Optional user-defined sleep window bounds
+│   │   ├── clock_alarm.dart      # Smart wake alarm logic (com.omer.sheket/alarm)
+│   │   ├── reminder_planner.dart # Evening, still-awake, morning, and missing-night scheduler
+│   │   ├── nap.dart              # Nap data model (running, completed, cancelled)
+│   │   ├── nap_presets.dart      # Validated nap preset persistence (5-180 min, step 5)
+│   │   ├── health_writer.dart    # Opt-in Health Connect WRITE_SLEEP bridge (sheket/health)
+│   │   ├── health_cards.dart     # 10 evidence-cited sleep hygiene cards & triggers
+│   │   ├── error_log.dart        # 500-line local ring buffer (sheket_trace.log)
+│   │   └── appearance_preferences.dart # Theme mode, accent, font, text scale prefs
 │   ├── data/
-│   │   ├── night_repository.dart                # SheketDatabase (SQLite v6), sync, pruning, repositories
-│   │   ├── night_csv.dart                       # CSV serializer for nights, breaks, and naps
-│   │   └── demo_seed.dart                       # SEED_DEMO 21-night in-memory dataset
+│   │   ├── night_repository.dart # SQLite schema v6 (nights, segments, night_breaks, naps), pruning
+│   │   ├── night_csv.dart        # Separate night and nap CSV encoders
+│   │   └── demo_seed.dart        # 21-night in-memory seed (--dart-define=SEED_DEMO=true)
 │   └── ui/
-│       ├── strings.dart                         # Hebrew UI copy
-│       ├── theme/                               # AppTheme, tokens, motion curves/durations
-│       ├── widgets/                             # HealthCardsSection, TimeWheelSheet, PressScale
-│       └── screens/                             # Today, Charts, Night, Nap, Settings, Permission gates
-├── test/                                        # Unit, widget, database, and golden frame tests
-└── pubspec.yaml                                 # App version 1.3.10+32, Dart ^3.13.0, dependencies
+│       ├── screens/              # Today, Charts, Naps, Night editor, Settings, Permissions
+│       ├── widgets/              # HealthCardsSection, TimeWheelSheet, PressScale
+│       ├── theme/                # Material 3 light/dark tokens, FrankRuhlLibre & Heebo fonts
+│       └── strings.dart          # Hebrew UI copy
+├── android/app/src/main/
+│   ├── AndroidManifest.xml       # Permissions, receivers, INTERNET/backup removal
+│   └── kotlin/com/omer/sheket/   # MainActivity, UsageEventsReader, SleepAlgorithm,
+│                                 # NightCaptureWorker, SleepSensorReceiver, SensorEventsDatabase,
+│                                 # ClockAlarm, NapAlarm, ReminderAlarms, NativeCrashHandler
+└── test/                         # Unit, repository, widget, and golden image tests
 ```
 
 ---
 
 ## 🔧 Configuration Matrix
 
-Settings are stored locally via `SharedPreferences` or passed at build time with `--dart-define`:
+All runtime settings are persisted locally in `SharedPreferences` (plus compile-time `--dart-define=SEED_DEMO=true` for demo mode).
 
 | Key / Flag | Group | What it does | Effective Default |
 |---|---|---|---|
-| `SEED_DEMO` (`--dart-define`) | Build | Uses `InMemoryNightRepository` and `InMemoryNapRepository` seeded with 21 demo nights (`lib/data/demo_seed.dart`) | `false` |
-| `sleep_window_minutes` | Detection | Optional `[startMinute, endMinute]` overriding automatic bedtime learning (`SleepWindowPreference`) | Unset (auto: 21:00 fallback or 14-day average minus 60m) |
-| `offset_start_minutes` / `offset_end_minutes` | Detection | Learned correction shift updated after 3 consecutive manual edits (`CorrectionTracker`) | `0` / `0` |
-| `sensor_corroboration_enabled` | Sensors | Enables `ACTIVITY_RECOGNITION` Sleep API corroboration and motion rejection (`NightRepository`) | `false` |
-| `health_write_enabled` | Health Connect | Enables opt-in `SleepSessionRecord` writes to Health Connect (`HealthWriter`) | `false` |
-| `clock_alarm_enabled` | Wake Alarm | Arms adaptive wake alarm during evening/manual refresh (`ClockAlarm`) | `true` |
-| `clock_alarm_sleep_minutes` | Wake Alarm | Target sleep duration in minutes (`420` to `600` in 30m steps) | `480` (8 hours) |
-| `clock_alarm_latest_minute` | Wake Alarm | Hard wake-time ceiling as minute of day (`ClockAlarm`) | `540` (09:00) |
-| `reminder_evening_enabled` / `reminder_morning_enabled` | Reminders | Toggles bedtime pre-reminder and morning summary notifications (`ReminderPlanner`) | `true` / `true` |
-| `nap_last_minutes` | Naps | Default/last selected nap duration in minutes (`loadNapLastMinutes`) | `20` (first default preset) |
-| `nap_presets` | Naps | JSON list of `{name, minutes}` presets (`NapPresetStore`) | 4 Hebrew presets (`20, 30, 45, 90` min) |
-| `nap_escalating_sound` | Naps | Ramps nap alarm ringtone volume over time (`SettingsScreen` / `NapAlarm`) | `true` |
-| `appearance_mode` | Appearance | `light`, `dark`, or `scheduled` (light 07:00 to 21:00) (`AppearancePreferences`) | `light` |
-| `appearance_accent` | Appearance | Accent palette (`terracotta`, `pine`, `charcoal`) | `terracotta` |
-| `appearance_headline` | Appearance | Heading font (`frankRuhlLibre` or `heebo`) | `frankRuhlLibre` |
-| `appearance_text_size` | Appearance | Text scale factor (`small` 0.9, `normal` 1.0, `large` 1.15) | `normal` |
+| `SEED_DEMO` (`--dart-define`) | Build | Uses in-memory repositories seeded with 21 synthetic nights instead of SQLite and `UsageStatsManager`. | `false` |
+| `sleep_window_minutes` | Detection | Optional `[startMinute, endMinute]` bounds on a noon-to-noon axis overriding learned bedtime. | Unset (auto) |
+| `offset_start_minutes` / `offset_end_minutes` | Detection | Learned correction offsets applied to newly detected windows after 3 matching manual edits. | `0` |
+| `sensor_corroboration_enabled` | Sensors | Enables Google Play Services Sleep API checks during sync and 7-day backfill. | `false` |
+| `health_write_enabled` | Health Connect | Enables writing `SleepSessionRecord` entries to Health Connect on sync/backfill. | `false` |
+| `clock_alarm_enabled` | Wake Alarm | Enables automatic smart wake alarm arming during evening hours (20:00-02:00) or manual toggle. | `true` |
+| `clock_alarm_sleep_minutes` | Wake Alarm | Target sleep duration in minutes (`420` to `600` in 30-min steps). | `480` (8h) |
+| `clock_alarm_latest_minute` | Wake Alarm | Latest wake cap in minutes from midnight (`0`-`1439`). | `540` (09:00) |
+| `reminder_evening_enabled` / `reminder_morning_enabled` | Reminders | Toggles bedtime lead-time (30 min) and morning summary (20 min post-wake) alerts. | `true` |
+| `reminder_still_awake_enabled` / `reminder_missing_night_enabled` | Reminders | Toggles follow-up still-awake and morning missing-night notifications. | `true` |
+| `nap_last_minutes` / `nap_presets` | Naps | Last selected nap duration (`5`-`180` min) and JSON preset list. | `20` / 4 presets |
+| `nap_escalating_sound` | Naps | Controls escalating volume preference in Settings for nap alarms. | `true` |
+| `appearance_mode` | Appearance | Theme mode: `light`, `dark`, or `scheduled` (light 07:00-21:00, dark otherwise). | `light` |
+| `appearance_accent` / `appearance_headline` / `appearance_text_size` | Appearance | Accent color (`terracotta`, `pine`, `charcoal`), headline font (`frankRuhlLibre`, `heebo`), text scale (`0.9`, `1.0`, `1.15`). | `terracotta` / `frankRuhlLibre` / `1.0` |
 
 ---
 
 ## 💡 Design Decisions / Reliability
 
-- **Noon-to-noon sleep axis (`sleepDateKey`):** Dates roll over at 12:00 local time instead of midnight, so a sleep window starting at 23:30 and one starting at 00:45 on the next night map cleanly without splitting around 00:00.
-- **Manual edits stay protected:** Once a night is marked `corrected`, `syncFromUsageSource` passes `overwriteCorrected: false` and never replaces the user's edited start, end, or `NightBreak` intervals.
-- **Single shared SQLite handle (`SheketDatabase`):** Because `sqflite` returns the same underlying `Database` instance per file path, `SheketDatabase.run` shares one handle across repositories and `PlatformSensorSource`, reopening once automatically if a `DatabaseException` reports a closed handle.
-- **Native background capture without foreground service:** `NightCaptureWorker` calls `UsageEventsReader.hasAnyEvents` first to exit early on idle periods and runs every 6 hours with `requiresBatteryNotLow = true` instead of holding a persistent foreground service.
-- **One-shot native replies (`OneShotResult`):** `MainActivity.kt` wraps Health Connect and Activity Recognition permission callbacks in an `AtomicBoolean`-guarded responder so cancelled or destroyed activities never crash or hang Flutter's `MethodChannel`.
+- **Single shared SQLite file (`sheket.db`)** - Both Dart (`sqflite`) and Kotlin (`SensorEventsDatabase.kt`) read and write the same SQLite database without colliding on `user_version` migrations, avoiding cross-process IPC serialization for sensor bursts.
+- **Immutable user corrections** - Manually adjusted nights set `corrected = true`, and `NightRepository.upsertNight(..., overwriteCorrected: false)` refuses to clobber them during background or foreground rescans.
+- **No-internet manifest enforcement** - Rather than relying on code discipline alone, `AndroidManifest.xml` declares `tools:node="remove"` on `INTERNET` and `ACCESS_NETWORK_STATE`, preventing third-party dependencies from silently introducing network access.
+- **Bounded local diagnostics and sensor retention** - `NightRepository.pruneLocalData()` runs at most once per day to purge `sensor_events` older than 30 days and orphan segments, while `ErrorLog` caps `sheket_trace.log` at 500 lines.
+- **Dual-language detector mirror** - `SleepAlgorithm.kt` mirrors `sleep_algorithm.dart`'s 3-hour minimum, 20-minute awakening split, and 20:00-04:00 start bracket so background WorkManager runs can detect nights without spinning up a Flutter isolate.
 
 ---
 
 ## ⚠️ Known Limitations
 
-- **Android only:** No `ios/` directory or iOS platform channel implementation exists (`pubspec.yaml` also disables iOS icon/splash generation). `UsageStatsManager`, Health Connect, and Google Play Services Sleep API are Android-only.
-- **Hebrew RTL UI only:** `MaterialApp` locks `locale` to `Locale('he')` and wraps the app in `TextDirection.rtl` (`lib/app.dart`).
-- **Phone-proxy sleep inference:** Without a wearable, detection relies on screen-off intervals (`PACKAGE_USAGE_STATS`) and optional phone motion (`ACTIVITY_RECOGNITION`). Leaving the screen playing video or putting the phone down while awake can skew results until manually edited.
-- **Release signing placeholder:** `android/app/build.gradle.kts` currently sets `signingConfig = signingConfigs.getByName("debug")` on the `release` build type. Configure a local `key.properties` and release keystore (both gitignored) before publishing a signed APK/AAB.
-- **No open-source grant file yet:** `pubspec.yaml` declares `publish_to: 'none'` and all rights currently remain with the owner.
+- **Android only (no iOS target)** - No `ios/` runner exists in the repository; `UsageStatsManager`, Health Connect, and Google Play Services Sleep API are Android-specific.
+- **Hebrew RTL interface only** - All UI strings (`lib/ui/strings.dart`) and reminder copy (`ReminderCopy`) are hardcoded in Hebrew with `Locale('he')` and `TextDirection.rtl`.
+- **Phone-usage proxy** - Sleep detection infers stillness from screen lock/unlock events (and optional phone Sleep API sensors); leaving the phone playing media, charging elsewhere, or being used by someone else will skew detection unless manually corrected.
+- **Release signing configuration** - `android/app/build.gradle.kts` currently points `buildTypes.release` to the debug signing config (`signingConfigs.getByName("debug")`) and keeps `android/key.properties` gitignored for local setup.
+- **No open-source grant file in repository** - `pubspec.yaml` specifies `publish_to: 'none'` and no repository terms file is currently committed.
 
 ---
 
-## 📜 Rights & Status
+## 📜 Terms & Credits
 
-No open-source grant file is currently included in this repository, and `pubspec.yaml` sets `publish_to: 'none'`. All rights remain with the repository owner unless an explicit grant file is added.
+All rights are reserved by the repository owner until an explicit open-source grant file is added (`pubspec.yaml` sets `publish_to: 'none'`). Built with Flutter, Dart, Android Health Connect, and Google Play Services Activity Recognition.
